@@ -170,7 +170,7 @@ def run(operation, processor, *, model_ready=lambda: True, model_busy=lambda: Fa
     if model_monitor:
         threading.Thread(target=model_monitor, args=(stop,), daemon=True, name="model-readiness").start()
 
-    connected = {"guest": False, "authorized": False}
+    connected = {"guest": False}
     configurations = []
     for mode in connected:
         prefix = mode.upper()

@@ -49,8 +49,8 @@ def delivery(mode="guest", operation="evaluate", expires=None):
 
 
 class ProtocolTests(unittest.TestCase):
-    def test_both_modes_and_operations(self):
-        for mode in ("guest", "authorized"):
+    def test_guest_operations(self):
+        for mode in ("guest",):
             for operation in ("prepare", "evaluate"):
                 command, properties, _ = delivery(mode, operation)
                 job = verify_delivery(json.dumps(command), properties, mode, operation, PUBLIC)

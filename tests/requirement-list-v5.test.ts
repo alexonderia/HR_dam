@@ -21,7 +21,7 @@ test("guest form, preview and evaluator compiler preserve explicit item boundari
 });
 
 test("the control profile has thirteen separately weighted skills", () => {
-  const plan = readFileSync(new URL("../reports/resume-evaluation-improvement-plan.md", import.meta.url), "utf8");
+  const plan = readFileSync(new URL("../reports/2026-11-19 — План повышения достоверности оценки резюме.md", import.meta.url), "utf8");
   const text = [...plan.matchAll(/```text\s*\n([\s\S]*?)\n```/gu)][3][1];
   for (const pasted of [text, text + "\n", "\r\n" + text + "\r\n\r\n"]) {
     const skills = requirementListV5(pasted);

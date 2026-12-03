@@ -35,7 +35,7 @@ const guestFields = [
   { key: "comment", label: "Комментарий", hint: "Дополнительные пожелания и контекст вакансии. Например, «Важен опыт в производственных компаниях»." },
 ] as const;
 const fileSize = (bytes: number) => bytes < 1024 ? `${bytes} Б` : `${(bytes / (bytes >= 1048576 ? 1048576 : 1024)).toLocaleString("ru-RU", { maximumFractionDigits: 1 })} ${bytes >= 1048576 ? "МБ" : "КБ"}`;
-export function Guest({ onLogin }: { onLogin: () => void }) {
+export function Guest() {
   const [analysis, setAnalysis] = useState<AnalysisStatus>();
   const [report, setReport] = useState<Report>(), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -113,7 +113,7 @@ export function Guest({ onLogin }: { onLogin: () => void }) {
     <header className="guest-header"><img src="/assets/brand/brand-54ddb68464f478e321f2.webp" alt="Алабуга" />
       {report ? <><div className="guest-report-title"><h1 className="af-heading">Результаты оценки</h1><p>Доступно до {new Date(report.expires_at).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" })} МСК</p></div>
         <Button className="guest-download" disabled={downloading} aria-busy={downloading} onClick={() => void saveReport()}><Download size={20} aria-hidden="true" />Скачать отчёт</Button></>
-        : <Button secondary onClick={onLogin}>Вход для сотрудников</Button>}
+        : null}
     </header>
     <main className="guest-main">{!report && <div className="guest-intro"><h1 className="af-heading">Оценка резюме</h1>
       <p className="af-body">Задайте критерии и загрузите резюме. Отчёт будет доступен до двух часов после обработки, но не более суток с отправки.</p></div>}
@@ -179,7 +179,7 @@ export function Guest({ onLogin }: { onLogin: () => void }) {
         {complete(report.status) && report.status !== "completed" && <p>Сохранённая часть отчёта доступна для скачивания. Для новой обработки отправьте файлы заново.</p>}
         <div className="guest-actions"><Button secondary onClick={() => { attempt.current = undefined; setTaskId(""); setReport(undefined); setFiles([]); localStorage.removeItem("hr_guest_task"); }}>Новая отправка</Button>
           <Button secondary onClick={async () => { try { await sessionApi(`/guest/tasks/${report.task_id}`, { method: "DELETE" }); localStorage.removeItem("hr_guest_task"); setTaskId(""); setReport(undefined); setFiles([]); } catch (e) { setError((e as Error).message); } }}>Удалить данные</Button>
-          <Button secondary className="af-btn--clear guest-report-login" onClick={onLogin}>Вход для сотрудников</Button></div>
+</div>
       </section>}
       {!report && taskId && <Button secondary onClick={() => { setTaskId(""); localStorage.removeItem("hr_guest_task"); setError(""); }}>Новая отправка</Button>}
     </main>

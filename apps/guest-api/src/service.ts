@@ -77,7 +77,7 @@ export class GuestService {
       const current = (await this.store.read(id))!.task;
       if (!current.deleted_at) continue;
       for await (const key of this.objects.keys(`tasks/${id}/`)) if (!key.endsWith("/state.json")) await this.objects.remove(key);
-      await mutateTask(this.store, id, task => { task.files = []; task.jobs = []; task.source_ids = []; task.requirements = []; task.name = ""; delete task.clusters; });
+      await mutateTask(this.store, id, task => { task.files = []; task.jobs = []; task.source_ids = []; task.requirements = []; task.name = ""; });
       if (Date.now() >= Date.parse(current.created_at) + guestAbsoluteTtlMs) await this.objects.remove(`tasks/${id}/state.json`);
       } catch { failures++; }
     }

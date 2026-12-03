@@ -18,12 +18,12 @@ async function put(path, data) {
   const response = await fetch(`${endpoint}/api/${path}`, { method: "PUT", headers: { Authorization: authorization, "Content-Type": "application/json" }, body: JSON.stringify(data), signal: AbortSignal.timeout(10000) });
   if (!response.ok) throw new Error(`RabbitMQ initialization failed: ${path.split('/')[0]} HTTP ${response.status}: ${path.startsWith("policies/") ? (await response.text()).slice(0, 2000) : "request rejected"}`);
 }
-const users = [["hr_guest", "GUEST_AMQP_PASSWORD"], ["hr_authorized", "AUTHORIZED_AMQP_PASSWORD"], ["hr_prepare", "PREPARE_AMQP_PASSWORD"], ["hr_evaluate", "EVALUATE_AMQP_PASSWORD"]];
+const users = [["hr_guest", "GUEST_AMQP_PASSWORD"], ["hr_prepare", "PREPARE_AMQP_PASSWORD"], ["hr_evaluate", "EVALUATE_AMQP_PASSWORD"]];
 for (const [name, env] of users) {
   if (!process.env[env]) throw new Error(`${env} is required`);
-  await put(`users/${name}`, { password: process.env[env], tags: name === "hr_authorized" ? "management" : "" });
+  await put(`users/${name}`, { password: process.env[env], tags: "" });
 }
-for (const mode of ["guest", "authorized"]) {
+for (const mode of ["guest"]) {
   const vhost = `hr-${mode}`, v = encodeURIComponent(vhost);
   await put(`vhosts/${v}`, {});
   for (const name of ["hr.processing", "hr.processing.events", "hr.processing.dead"]) await put(`exchanges/${v}/${name}`, { type: "direct", durable: true, auto_delete: false, internal: false, arguments: {} });

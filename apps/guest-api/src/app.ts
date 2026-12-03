@@ -2,12 +2,12 @@ import express from "express";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
-import { cookie, cookieValue, checkOrigin, readSession, signToken, verifyToken, AccessError } from "@hr/security";
+import { cookie, cookieValue, checkOrigin, signToken, verifyToken, AccessError } from "@hr/security";
 import { internalRouter, apiErrors, receiveUpload, mutateTask, abortGuestUpload, finish, probeEvaluator } from "@hr/processing";
 import { randomUUID } from "node:crypto";
 import { GuestService, digest, guestReport } from "./service.js";
 
-export function createGuestApp(service: GuestService, settings: { authPublicKey: string; cookiePrivateKey: string; cookiePublicKey: string; origin: string; secure: boolean; ready: () => boolean }) {
+export function createGuestApp(service: GuestService, settings: { cookiePrivateKey: string; cookiePublicKey: string; origin: string; secure: boolean; ready: () => boolean }) {
   const app = express(); app.disable("x-powered-by"); app.use(helmet());
   app.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
   app.get("/health", (_req, res) => res.status(settings.ready() ? 200 : 503).json({ ok: settings.ready(), atomic_storage: settings.ready() }));
@@ -16,7 +16,6 @@ export function createGuestApp(service: GuestService, settings: { authPublicKey:
   app.use("/internal/guest", internalRouter(service.engine, "/internal/guest"));
   app.use("/api/guest", (req, res, next) => {
     checkOrigin(req.method, req.header("origin"), settings.origin);
-    if (readSession(req.header("cookie"), settings.authPublicKey)) throw new AccessError(403);
     const existing = cookieValue(req.header("cookie"), "hr_guest");
     const now = Math.floor(Date.now() / 1000);
     let claims;

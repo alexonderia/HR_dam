@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { singleFlight, startPolling } from "../apps/frontend/src/lib/polling.js";
+import { startPolling } from "../apps/frontend/src/lib/polling.js";
 
 test("slow status reads never accumulate overlapping interval requests", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -54,18 +54,4 @@ test("a hidden page does not keep polling and resumes when visible", async t => 
   t.mock.timers.tick(100); assert.equal(calls, 0);
   visible = true;
   t.mock.timers.tick(10); await setImmediate(); assert.equal(calls, 1);
-});
-
-test("manual refresh and polling share one pending overview request and can refresh again after completion", async () => {
-  let calls = 0, release = () => {};
-  const read = singleFlight(async () => {
-    calls++;
-    if (calls === 1) await new Promise<void>(resolve => { release = resolve; });
-    return calls;
-  });
-  const requests = Array.from({ length: 20 }, () => read());
-  assert.ok(requests.every(request => request === requests[0]));
-  await setImmediate(); assert.equal(calls, 1);
-  release(); assert.deepEqual(await Promise.all(requests), Array(20).fill(1));
-  assert.equal(await read(), 2);
 });

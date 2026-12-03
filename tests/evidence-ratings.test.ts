@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { validateRankResponse, ratingEvidence, ratingScoreText, ratingRangeText, clusterScoreRange, explainEvidenceRating } from "@hr/contracts";
+import { validateRankResponse, ratingEvidence, ratingScoreText, ratingRangeText, explainEvidenceRating } from "@hr/contracts";
 
 const fixtures = JSON.parse(readFileSync(new URL("./fixtures/evidence-ratings.json", import.meta.url), "utf8")) as {
   name: string; source: string; requirements: Parameters<typeof validateRankResponse>[1];
@@ -53,9 +53,6 @@ test("unknown facts retain a score range, while the Moskalenko duration gives 41
   assert.equal(duration.score, 41.67);
   assert.match(duration.explanation!, /1 год 3 месяца/);
   assert.match(duration.explanation!, /не менее 3 лет/);
-  const candidate = { ratings: [{ ...unknown, profile_id: unknown.id }] };
-  const cluster = { profiles: [{ id: unknown.id }] };
-  assert.deepEqual(clusterScoreRange(candidate, cluster), { min: 50, max: 100 });
 });
 
 test("legacy saved ratings remain readable and out-of-input stop factors are rejected", () => {

@@ -3,7 +3,7 @@ import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 const directory = resolve(process.argv[2] || ".secrets");
 await mkdir(directory, { recursive: true });
-for (const name of ["auth", "guest-job", "authorized-job", "guest-cookie"]) {
+for (const name of ["guest-job", "guest-cookie"]) {
   let existing;
   try { existing = await readFile(resolve(directory, `${name}-private.pem`), "utf8"); } catch (error) { if (error.code !== "ENOENT") throw error; }
   if (existing) {

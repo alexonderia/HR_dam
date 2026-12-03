@@ -9,7 +9,7 @@ try {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.goto(process.env.TEST_BASE_URL || "http://localhost:3000");
-  const plan = await readFile(new URL("../reports/resume-evaluation-improvement-plan.md", import.meta.url), "utf8");
+  const plan = await readFile(new URL("../reports/2026-11-19 — План повышения достоверности оценки резюме.md", import.meta.url), "utf8");
   const skills = [...plan.matchAll(/```text\s*\n([\s\S]*?)\n```/gu)][3][1];
   const preview = page.locator("summary").filter({ hasText: "Проверить разбор требований" });
   for (const pasted of [skills, skills + "\n", "\r\n" + skills + "\r\n\r\n"]) {

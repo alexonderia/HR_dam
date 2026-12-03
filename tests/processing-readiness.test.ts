@@ -5,11 +5,11 @@ import { probeEvaluator } from "@hr/processing";
 const original = globalThis.fetch;
 afterEach(() => { globalThis.fetch = original; });
 const ready = { operation: "evaluate", available: true, alive: true, model_ready: true,
-  broker: { guest: true, authorized: true }, busy: false };
+  broker: { guest: true }, busy: false };
 
 test("model readiness, not HTTP success alone, controls application availability", async () => {
   for (const body of [{ ok: true }, { ...ready, model_ready: false }, { ...ready, alive: false },
-    { ...ready, operation: "prepare" }, { ...ready, broker: { guest: true, authorized: false } }, null]) {
+    { ...ready, operation: "prepare" }, { ...ready, broker: { guest: false } }, null]) {
     globalThis.fetch = async () => Response.json(body);
     assert.equal((await probeEvaluator("http://fixture/ready")).available, false);
   }

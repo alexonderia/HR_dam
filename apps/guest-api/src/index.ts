@@ -17,7 +17,7 @@ const probe = async () => {
 void probe(); const probeTimer = setInterval(() => void probe(), 10000);
 const clean = async () => { if (!ready || cleaning) return; cleaning = true; try { await service.cleanup(); } catch { console.error("Guest cleanup failed; will retry"); } finally { cleaning = false; } };
 const cleanupTimer = setInterval(() => void clean(), 30000);
-const server = createGuestApp(service, { ...cookieSettings(), authPublicKey: keyFromEnv("AUTH_PUBLIC_KEY"), cookiePrivateKey: keyFromEnv("GUEST_COOKIE_PRIVATE_KEY"),
+const server = createGuestApp(service, { ...cookieSettings(), cookiePrivateKey: keyFromEnv("GUEST_COOKIE_PRIVATE_KEY"),
   cookiePublicKey: keyFromEnv("GUEST_COOKIE_PUBLIC_KEY"), ready: () => ready }).listen(Number(process.env.PORT || 3002), "0.0.0.0");
 const stop = broker.start(engine);
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { clearInterval(probeTimer); clearInterval(cleanupTimer); server.close(() => { void stop().then(() => process.exit(0)); }); });

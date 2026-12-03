@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { resolve, relative, join } from 'node:path';
 
-const apps = ['frontend', 'backend', 'auth-check', 'guest-api'];
+const apps = ['frontend', 'guest-api'];
 const manifests = Object.fromEntries(apps.map(name => [name, JSON.parse(readFileSync(`apps/${name}/package.json`, 'utf8'))]));
-const common = ['contracts', 'documents', 'data-access', 'security', 'processing'];
+const common = ['contracts', 'documents', 'security', 'processing'];
 const sources = directory => readdirSync(directory, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? sources(join(directory, entry.name)) : /\.(ts|tsx)$/.test(entry.name) ? [join(directory, entry.name)] : []);
 for (const name of [...apps, ...common]) {
   const directory = resolve(apps.includes(name) ? `apps/${name}` : `packages/${name}`);
@@ -36,14 +36,14 @@ assert.ok(readFileSync('apps/frontend/Dockerfile', 'utf8').includes('apps/fronte
 assert.ok(!existsSync('apps/backend/Dockerfile'), 'Node services must use the shared Dockerfile');
 assert.ok(!existsSync('apps/worker/src') && !existsSync('legacy/worker/package.json'), 'retired worker present');
 assert.ok(!existsSync('legacy/transport/package.json'), 'retired transport present');
-for (const name of ['auth-check', 'guest-api', 'security', 'processing']) {
+for (const name of ['guest-api', 'security', 'processing']) {
   const manifest = JSON.parse(readFileSync(`${apps.includes(name) ? 'apps' : 'packages'}/${name}/package.json`, 'utf8'));
   assert.ok(!manifest.dependencies?.pg && !manifest.dependencies?.['@hr/data-access'], `${name}: database dependency`);
   for (const file of sources(`${apps.includes(name) ? 'apps' : 'packages'}/${name}/src`)) {
     assert.ok(!readFileSync(file, 'utf8').includes('@hr/data-access'), `${file}: business repository import`);
   }
 }
-assert.ok(!readFileSync('apps/backend/src/index.ts', 'utf8').includes('express.static'));
+for (const name of ['apps/backend', 'apps/auth-check', 'packages/data-access']) assert.ok(!existsSync(`${name}/package.json`), `${name}: retired workspace`);
 console.log('Architecture: isolated application imports, declared dependencies, browser-only frontend and separate Dockerfiles passed');
 assert.ok(readFileSync('.npmrc', 'utf8').includes('install-strategy=nested'));
 const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));

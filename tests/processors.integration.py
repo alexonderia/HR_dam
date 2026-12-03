@@ -25,13 +25,11 @@ def request(browser, path, status=200, **kwargs):
 
 
 def completed(browser, task_id, mode="guest"):
-    path = f"/api/guest/tasks/{task_id}" if mode == "guest" else f"/api/app/resume-imports/{task_id}"
+    path = f"/api/guest/tasks/{task_id}"
     end = time.monotonic() + 90
     while time.monotonic() < end:
         result = request(browser, path)
         if mode == "guest" and result["status"] in {"completed", "failed", "partially_completed"}:
-            return result
-        if mode == "authorized" and result["pending_files"] == 0:
             return result
         time.sleep(.25)
     raise AssertionError("Worker did not complete synthetic task")
@@ -102,7 +100,6 @@ def outage(browser):
 
 
 def guest(browser):
-    assert request(browser, "/api/session")["mode"] == "guest"
     task = guest_submit(browser, "synthetic.docx", docx())
     result = completed(browser, task)
     assert result["status"] == "completed", result.get("errors")
@@ -166,29 +163,7 @@ def guest(browser):
     request(browser, f"/api/guest/tasks/{task}", 202, method="DELETE")
 
 
-def authorized(browser):
-    request(browser, "/api/auth/login", method="POST", json={"login": os.environ["HR_PROCESSOR_TEST_LOGIN"], "password": "synthetic-processor-password-only"})
-    wait_availability(browser, True, "authorized")
-    model_control(False)
-    try:
-        assert wait_availability(browser, False, "authorized")["model_ready"] is False
-    finally:
-        model_control(True)
-    wait_availability(browser, True, "authorized")
-    cluster = request(browser, "/api/app/clusters", 201, method="POST", json={"name": "Synthetic processor test " + str(uuid.uuid4()), "track": "test"})
-    request(browser, "/api/app/profiles", 201, method="POST", json={"cluster_id": cluster["id"], "position_name": "Synthetic developer",
-        "education": "", "experience": "", "keywords": ["Python"], "stop_factors": [], "comment": ""})
-    task = request(browser, "/api/app/candidates", 202, method="POST",
-        data={"last_name": "Синтетический", "first_name": "Кандидат"}, files={"resume": ("synthetic.docx", docx())})
-    result = completed(browser, task["id"], "authorized")
-    assert result["processed_files"] == 1, result
-    assert result["items"][0]["resume_id"], result
-    overview = request(browser, "/api/app/overview")
-    assert any(c["ratings"] for c in overview["candidates"]), "Authorized ratings were not persisted"
-    print("PASS same evaluator consumes authorized vhost and backend persists resume and scores", flush=True)
-
-
 if __name__ == "__main__":
     browser = requests.Session()
     browser.headers["Origin"] = ORIGIN
-    (guest if sys.argv[1] == "guest" else authorized)(browser)
+    guest(browser)
