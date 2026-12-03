@@ -1,7 +1,8 @@
 import reportStyles from "../styles/guest-report.css?inline";
 import ratingStyles from "../styles/rating-analysis.css?inline";
+import { reportDataFile, type GuestReport, type ReportFormat } from "./report-export";
 
-export function downloadReport(element: HTMLElement) {
+function reportHtml(element: HTMLElement) {
   const document = window.document.implementation.createHTMLDocument("Отчёт об оценке резюме");
   document.documentElement.lang = "ru";
   const charset = document.createElement("meta"); charset.setAttribute("charset", "utf-8"); document.head.prepend(charset);
@@ -14,12 +15,28 @@ export function downloadReport(element: HTMLElement) {
   const title = document.createElement("h1"); title.textContent = "Отчёт об оценке резюме";
   const report = element.cloneNode(true) as HTMLElement;
   report.removeAttribute("aria-live");
-  report.querySelectorAll(".guest-actions, .guest-report-login, button, script").forEach(node => node.remove());
+  report.querySelectorAll(".report-dashboard, .guest-actions, .guest-report-login, button, script").forEach(node => node.remove());
+  report.querySelectorAll(".report-document").forEach(node => { node.removeAttribute("hidden"); node.removeAttribute("aria-hidden"); });
   report.querySelectorAll("[aria-live]").forEach(node => node.removeAttribute("aria-live"));
-  report.querySelectorAll("details.guest-candidate, details.rating-sources, details.rating-cleared-stops").forEach(node => { node.removeAttribute("hidden"); node.setAttribute("open", ""); });
+  report.querySelectorAll("details").forEach(node => { node.removeAttribute("hidden"); node.setAttribute("open", ""); });
   main.append(heading || title, report); document.body.append(main);
-  const url = URL.createObjectURL(new Blob(["<!doctype html>\n", document.documentElement.outerHTML], { type: "text/html;charset=utf-8" }));
-  const link = window.document.createElement("a"); link.href = url; link.download = "resume-report.html";
+  return "<!doctype html>\n" + document.documentElement.outerHTML;
+}
+
+function saveBlob(blob: Blob, extension: string) {
+  const url = URL.createObjectURL(blob);
+  const link = window.document.createElement("a"); link.href = url; link.download = `resume-report.${extension}`;
   window.document.body.append(link); link.click(); link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function downloadReport(element: HTMLElement, report: GuestReport, format: ReportFormat = "html") {
+  if (format === "pdf") {
+    const { reportPdf } = await import("./report-pdf");
+    saveBlob(await reportPdf(report), "pdf");
+    return;
+  }
+  if (format === "html") { saveBlob(new Blob([reportHtml(element)], { type: "text/html;charset=utf-8" }), "html"); return; }
+  const file = reportDataFile(report, format);
+  saveBlob(new Blob([file.content], { type: file.mime }), format);
 }

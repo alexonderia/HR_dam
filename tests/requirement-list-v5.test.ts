@@ -11,6 +11,10 @@ test("requirement separators follow the same explicit priority as Python", () =>
 
 test("guest form, preview and evaluator compiler preserve explicit item boundaries", () => {
   for (const {text,expected} of cases) {
+    if (!expected.length) {
+      assert.throws(() => parseGuestCriteria({name:"Подбор",education:"",experience:"",keywords:text,stop_factors:text,comment:""}), /Добавьте хотя бы одно обязательное требование/);
+      continue;
+    }
     const criteria = parseGuestCriteria({name:"Подбор",education:"",experience:"",keywords:text,stop_factors:text,comment:""});
     assert.deepEqual(criteria.keywords, expected);
     assert.deepEqual(criteria.stop_factors, expected);

@@ -71,9 +71,20 @@ body { margin: 0; background: var(--af-bg-canvas); color: var(--af-text-primary)
 .guest-field--wide { grid-column: 1 / -1; }
 .guest-field-heading { display: flex; align-items: center; gap: var(--af-space-8); min-width: 0; }
 .guest-field-heading > .af-label { min-width: 0; }
+.framework-select { display: block; min-width: 0; }
+.framework-select > .af-select-box { width: 100%; min-width: 0; }
+.guest-form-heading { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--af-space-24); align-items: start; border-bottom: var(--af-border-width-thin) solid var(--af-border-default); padding-bottom: var(--af-space-24); }
+.guest-model, .guest-name { min-width: 0; }
+.guest-model .framework-select { width: 100%; }
+.guest-requirements { display: grid; gap: var(--af-space-16); min-width: 0; }
+.guest-requirements > p { margin: 0; }
+.guest-requirements .guest-field-heading > h2 { margin: 0; }
 .field-info { display: inline-flex; flex-shrink: 0; }
 .field-tooltip { position: fixed; inset: auto; margin: 0; width: min(320px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; }
 .field-tooltip:not(:popover-open) { display: none; }
+.field-tooltip:popover-open { display: block; }
+.field-tooltip p { margin: 0; }
+.field-tooltip p + p { margin-top: var(--af-space-12); }
 .guest-attachments { display: grid; gap: var(--af-space-16); min-width: 0; border-top: var(--af-border-width-thin) solid var(--af-border-default); padding-top: var(--af-space-24); }
 .guest-attachments :is(h2, p) { margin: 0; }
 .guest-attachment-control { display: flex; align-items: center; flex-wrap: wrap; gap: var(--af-space-12) var(--af-space-16); }
@@ -121,7 +132,7 @@ body { margin: 0; background: var(--af-bg-canvas); color: var(--af-text-primary)
   .guest-page { padding: var(--af-space-16) var(--af-space-16) var(--af-space-32); }
   .guest-header { flex-wrap: wrap; margin-bottom: var(--af-space-32); gap: var(--af-space-12); }
   .guest-main { gap: var(--af-space-24); }
-  .guest-fields { grid-template-columns: minmax(0, 1fr); }
+  .guest-fields, .guest-form-heading { grid-template-columns: minmax(0, 1fr); }
   .guest-form-actions > .af-btn { width: 100%; }
   .guest-candidate-heading { grid-template-columns: minmax(0, 1fr) 20px; padding: var(--af-space-16); gap: var(--af-space-12); }
   .guest-candidate-score { grid-column: 1 / -1; grid-row: 2; justify-content: flex-start; }

@@ -1,4 +1,4 @@
-import { guestCriteriaSchema, requirementListV5 } from "@hr/contracts";
+import { guestSubmissionCriteriaSchema, requirementListV5 } from "@hr/contracts";
 
 const labels = {
   name: "Название подбора", education: "Образование", experience: "Опыт работы",
@@ -7,10 +7,12 @@ const labels = {
 type GuestCriteriaInput = Record<keyof typeof labels, string>;
 
 export function parseGuestCriteria(values: GuestCriteriaInput) {
-  const result = guestCriteriaSchema.safeParse({ ...values,
+  const result = guestSubmissionCriteriaSchema.safeParse({ ...values,
     keywords: requirementListV5(values.keywords), stop_factors: requirementListV5(values.stop_factors) });
   if (result.success) return result.data;
-  const messages = result.error.issues.map(issue => {
+  const structuralIssues = result.error.issues.filter(issue => issue.code !== "custom");
+  const messages = (structuralIssues.length ? structuralIssues : result.error.issues).map(issue => {
+    if (issue.code === "custom") return issue.message;
     const field = issue.path[0] as keyof typeof labels;
     const label = labels[field] || "Критерии";
     const index = issue.path[1];

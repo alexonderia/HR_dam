@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type SelectHTMLAttributes } from "react";
 import { ratingEvidence, ratingScoreValue } from "@hr/contracts";
 
 declare global {
@@ -21,6 +21,17 @@ export function Framework({ children, className = "app" }: { children: ReactNode
     </div>
   );
 }
+export function FrameworkSelect(props: SelectHTMLAttributes<HTMLSelectElement>) {
+  const root = useRef<HTMLSpanElement>(null);
+  // Each select owns its enhancement so it also works after screen changes.
+  // Restore the native DOM before React removes this component.
+  useLayoutEffect(() => window.Alabuga?.initComponents(root.current!), []);
+  return <span ref={root} className="framework-select"><select {...props} className={`af-select ${props.className || ""}`} /></span>;
+}
+
+export function RequiredMark() {
+  return <span className="af-required" aria-hidden="true"> *</span>;
+}
 export function Button({
   children,
   secondary = false,
@@ -37,7 +48,7 @@ export function Button({
   );
 }
 export function InfoHint({ id, label, children }: { id: string; label: string; children: ReactNode }) {
-  const trigger = useRef<HTMLButtonElement>(null), popup = useRef<HTMLSpanElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null), popup = useRef<HTMLDivElement>(null);
   const pinned = useRef(false), timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [open, setOpen] = useState(false);
   const cancelHide = () => clearTimeout(timer.current);
@@ -66,19 +77,19 @@ export function InfoHint({ id, label, children }: { id: string; label: string; c
     window.addEventListener("scroll", close, true);
     return () => { window.removeEventListener("resize", close); window.removeEventListener("scroll", close, true); };
   }, [open]);
-  return <span className="field-info" onMouseEnter={show} onMouseLeave={leave}>
+  return <div className="field-info" onMouseEnter={show} onMouseLeave={leave}>
     <button ref={trigger} type="button" className="af-btn af-btn--clear af-btn--icon af-btn--sm af-btn--round"
       aria-label={`Подсказка: ${label}`} aria-describedby={id} aria-controls={id} aria-expanded={open}
       onFocus={show} onBlur={() => { if (!pinned.current) hide(); }}
       onClick={() => { if (pinned.current) { pinned.current = false; hide(); } else { pinned.current = true; show(); } }}>
       <span className="af-btn__icon af-btn__icon--info" aria-hidden="true" />
     </button>
-    <span ref={popup} id={id} role="tooltip" popover="auto" className="af af-card af-card--inner af-body af-body--md field-tooltip"
+    <div ref={popup} id={id} role="tooltip" popover="auto" className="af af-card af-card--inner af-body af-body--md field-tooltip"
       onMouseEnter={cancelHide} onMouseLeave={leave}
       onToggle={event => { const visible = event.currentTarget.matches(":popover-open"); setOpen(visible); if (!visible) pinned.current = false; }}>
       {children}
-    </span>
-  </span>;
+    </div>
+  </div>;
 }
 export function Score({ value, rating }: { value?: number;rating?:{score:number;details?:unknown} }) {
   if(ratingEvidence(rating)?.score_status==="not_defined")return <span className="no-score">Оценка не определена</span>;

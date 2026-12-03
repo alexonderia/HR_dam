@@ -6,6 +6,7 @@ export * from "./rating-report.js";
 export * from "./score-presentation.js";
 export * from "./time.js";
 export * from "./processing.js";
+export * from "./guest-submission.js";
 export * from "./additional-evidence.js";
 export * from "./proof-policy.js";
 export {requirementList} from "./criteria.js";

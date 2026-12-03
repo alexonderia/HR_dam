@@ -1,18 +1,17 @@
-import {requirementListV5 as requirementList,ratingScoreValue} from "@hr/contracts";
+import {requirementListV5 as requirementList} from "@hr/contracts";
 import { RequirementPreview } from "../components/RequirementPreview";
 import { useEffect, useId, useRef, useState } from "react";
-import { AlertCircle, CheckCircle2, ChevronRight, Download, FileText, LoaderCircle, Paperclip, X } from "lucide-react";
-import { type ProcessingResult, type AnalysisStatus } from "@hr/contracts";
-import { Button, ErrorMessage, Framework, InfoHint, Score } from "../components/ui";
-import { RatingAnalysis } from "../components/RatingAnalysis";
+import { AlertCircle, CheckCircle2, Download, FileText, LoaderCircle, Paperclip, X } from "lucide-react";
+import { type AnalysisStatus } from "@hr/contracts";
+import { Button, ErrorMessage, Framework, FrameworkSelect, InfoHint, RequiredMark } from "../components/ui";
+import { ReportDashboard, ReportDocument } from "../components/ReportDashboard";
 import { sessionApi } from "../lib/session-api";
 import { startPolling } from "../lib/polling";
 import { downloadReport } from "../lib/report-download";
+import { reportFormats, type GuestReport as Report, type ReportFormat } from "../lib/report-export";
+import { analysisModels } from "../lib/analysis-models";
 import { parseGuestCriteria } from "../lib/guest-criteria";
 
-interface Report { task_id: string; status: string; source_count: number; candidate_count: number; completed_count: number; expires_at: string;
-  results: ({ file_id: string } & Extract<ProcessingResult, { evaluations: unknown }> )[];
-  errors: { file_id: string; message: string; code: string }[] }
 interface Ticket { id: string; status: "waiting" | "admitted"; position: number }
 const complete = (status: string) => ["completed", "partially_completed", "failed"].includes(status);
 const statusLabel: Record<string, string> = { uploading: "Загрузка не завершена", queued: "В очереди на обработку", processing: "Обработка", completed: "Готово", partially_completed: "Готова часть отчёта", failed: "Обработка завершилась ошибкой" };
@@ -24,38 +23,37 @@ const statusDescription: Record<string, string> = {
   partially_completed: "Обработка завершена с ошибками. Готовые оценки доступны ниже.",
   failed: "Можно отправить файлы на обработку заново.",
 };
-const bestScore = (result: Report["results"][number]) => Math.max(-1, ...result.evaluations.map(evaluation => evaluation.score));
 const plural = (count: number, forms: [string, string, string]) => forms[count % 100 >= 11 && count % 100 <= 14 ? 2 : count % 10 === 1 ? 0 : count % 10 >= 2 && count % 10 <= 4 ? 1 : 2];
 const guestFields = [
-  { key: "name", label: "Название подбора", hint: "Укажите название вакансии или подбора. Например, «Python-разработчик»." },
-  { key: "education", label: "Образование", hint: "Требования к уровню и направлению образования. Например, «Высшее техническое»." },
-  { key: "experience", label: "Опыт работы", hint: "Нужный стаж, роли и задачи. Например, «От 3 лет разработки на Python»." },
-  { key: "keywords", label: "Навыки (через запятую)", hint: "Навыки, технологии и инструменты для проверки в резюме. Укажите через запятую или с новой строки: Python, SQL, Docker." },
-  { key: "stop_factors", label: "Стоп-факторы (через запятую)", hint: "Критичные несоответствия требованиям. Например, «Нет обязательного сертификата». Каждый пункт — через запятую или с новой строки." },
-  { key: "comment", label: "Комментарий", hint: "Дополнительные пожелания и контекст вакансии. Например, «Важен опыт в производственных компаниях»." },
+  { key: "education", label: "Образование", hint: ["Нужный уровень, специальность или квалификация.", "Например: «Высшее техническое образование».", "Если требований к образованию нет, укажите основное требование в другом поле."] },
+  { key: "experience", label: "Опыт работы", hint: ["Укажите профессию, задачи и минимальный стаж.", "Например: «От 3 лет разработки на Python».", "Общий стаж проверяется отдельно от опыта по профессии."] },
+  { key: "keywords", label: "Навыки", hint: ["Навыки, технологии и инструменты для проверки.", "Например: Python, SQL, Docker. До 100 пунктов.", "Запятые разделяют пункты. Если есть точка, точка с запятой или перенос строки, разделение идёт по ним, а запятые внутри пункта сохраняются."] },
+  { key: "stop_factors", label: "Стоп-факторы", hint: ["Условия, при которых кандидат не подходит. Например: «Нет обязательного сертификата».", "До 100 пунктов. Запятые разделяют пункты. Если есть точка, точка с запятой или перенос строки, разделение идёт по ним.", "Отсутствие сведений требует уточнения. Стоп-факторы не заменяют основные требования для расчёта оценки."] },
+  { key: "comment", label: "Комментарий", hint: ["Дополнительные требования и контекст вакансии.", "Желательные условия помечайте словом «желательно»: они проверяются отдельно и не влияют на основной балл."] },
 ] as const;
 const fileSize = (bytes: number) => bytes < 1024 ? `${bytes} Б` : `${(bytes / (bytes >= 1048576 ? 1048576 : 1024)).toLocaleString("ru-RU", { maximumFractionDigits: 1 })} ${bytes >= 1048576 ? "МБ" : "КБ"}`;
 export function Guest() {
   const [analysis, setAnalysis] = useState<AnalysisStatus>();
   const [report, setReport] = useState<Report>(), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const [downloading, setDownloading] = useState(false);
-  const [expandedCandidates, setExpandedCandidates] = useState<Record<string, boolean>>({});
-  const [visibleCandidates, setVisibleCandidates] = useState(4);
+  const [reportFormat, setReportFormat] = useState<ReportFormat>("html");
+  const [modelId, setModelId] = useState("server-default");
   const [stage, setStage] = useState(""), [files, setFiles] = useState<File[]>([]);
   const [values, setValues] = useState({ name: "Подбор кандидатов", education: "", experience: "", keywords: "", stop_factors: "", comment: "" });
   const [taskId, setTaskId] = useState(() => localStorage.getItem("hr_guest_task") || "");
   const mounted = useRef(true), attempt = useRef<{ fingerprint: string; key: string } | undefined>(undefined);
   const fileInput = useRef<HTMLInputElement>(null), attachmentsId = useId();
   const reportElement = useRef<HTMLElement>(null);
-  const rankedResults = report ? [...report.results].sort((a, b) => bestScore(b) - bestScore(a)) : [];
   const statusTone = report?.status === "completed" ? "success" : report?.status === "failed" ? "danger" : report?.status === "partially_completed" ? "warning" : "active";
-  const shownCandidates = rankedResults.reduce((count, result, index) => expandedCandidates[result.file_id] ? Math.max(count, index + 1) : count, visibleCandidates);
   const saveReport = async () => {
     if (!report) return;
     setDownloading(true); setError("");
     try {
-      await sessionApi(`/guest/tasks/${report.task_id}/report`);
-      if (reportElement.current) downloadReport(reportElement.current);
+      const current = await sessionApi<Report>(`/guest/tasks/${report.task_id}/report`);
+      setReport(current);
+      // Let React render the refreshed report before capturing HTML or printing.
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      if (reportElement.current) await downloadReport(reportElement.current, current, reportFormat);
     } catch (e) { setError((e as Error).message); }
     finally { setDownloading(false); }
   };
@@ -69,8 +67,6 @@ export function Guest() {
     });
   }, []);
   useEffect(() => {
-    setExpandedCandidates({});
-    setVisibleCandidates(4);
     if (!taskId) return;
     const stop = startPolling(async signal => {
       const data = await sessionApi<Report>(`/guest/tasks/${taskId}`, { signal });
@@ -83,12 +79,14 @@ export function Guest() {
   }, [taskId]);
   const submit = async () => {
     setError("");
+    let criteria: ReturnType<typeof parseGuestCriteria>;
+    try { criteria = parseGuestCriteria(values); }
+    catch (e) { setError((e as Error).message); return; }
     if (!files.length || files.some(f => !f.size || f.size > 52428800) || files.length > 50 || files.reduce((n, f) => n + f.size, 0) > 262144000) {
       setError("Выберите до 50 файлов по 50 МБ, общим объёмом до 250 МБ."); return;
     }
     setBusy(true);
     try {
-      const criteria = parseGuestCriteria(values);
       setStage("Подготовка отправки…");
       const hex = (data: ArrayBuffer) => Array.from(new Uint8Array(data), b => b.toString(16).padStart(2, "0")).join("");
       const descriptions = [];
@@ -111,28 +109,51 @@ export function Guest() {
   };
   return <Framework className="guest-app"><div className={`guest-page ${report ? "guest-page--report" : ""}`}>
     <header className="guest-header"><img src="/assets/brand/brand-54ddb68464f478e321f2.webp" alt="Алабуга" />
-      {report ? <><div className="guest-report-title"><h1 className="af-heading">Результаты оценки</h1><p>Доступно до {new Date(report.expires_at).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" })} МСК</p></div>
-        <Button className="guest-download" disabled={downloading} aria-busy={downloading} onClick={() => void saveReport()}><Download size={20} aria-hidden="true" />Скачать отчёт</Button></>
+      {report ? <><div className="guest-report-title"><span className="guest-report-eyebrow">Подбор кандидатов / Результаты анализа</span><h1 className="af-heading">Оценка кандидатов</h1><p>{report.selection_name && <strong className="guest-selection-name">{report.selection_name} · </strong>}Отчёт доступен до {new Date(report.expires_at).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" })} МСК</p></div>
+        <div className="guest-export"><div className="guest-export-controls">
+          <label className="sr-only" htmlFor={`${attachmentsId}-format`}>Формат отчёта</label>
+          <FrameworkSelect id={`${attachmentsId}-format`} value={reportFormat} disabled={downloading} onChange={event => setReportFormat(event.target.value as ReportFormat)}>
+            {reportFormats.map(format => <option key={format.id} value={format.id}>{format.label}</option>)}
+          </FrameworkSelect>
+          <Button className="guest-download" disabled={downloading} aria-busy={downloading} onClick={() => void saveReport()}><Download size={20} aria-hidden="true" />{downloading ? "Подготовка…" : "Скачать отчёт"}</Button>
+        </div></div></>
         : null}
     </header>
     <main className="guest-main">{!report && <div className="guest-intro"><h1 className="af-heading">Оценка резюме</h1>
       <p className="af-body">Задайте критерии и загрузите резюме. Отчёт будет доступен до двух часов после обработки, но не более суток с отправки.</p></div>}
       {!report && !taskId && <form className="af-card af-card--outer guest-form" onSubmit={e => { e.preventDefault(); void submit(); }}>
-        <div className="guest-fields">{guestFields.map(({ key, label, hint }) => <div className={`af-field ${key === "name" || key === "comment" ? "guest-field--wide" : ""}`} key={key}>
+        <div className="guest-form-heading">
+        <section className="guest-model af-field" aria-labelledby={`${attachmentsId}-model-label`}>
+          <div className="guest-field-heading"><label id={`${attachmentsId}-model-label`} className="af-label" htmlFor={`${attachmentsId}-model`}>Модель ИИ для анализа</label>
+            <InfoHint id={`${attachmentsId}-model-help`} label="Модель ИИ для анализа"><p>Модель, которая проверяет резюме по вашим требованиям.</p><p>Сейчас используется модель сервера; другие варианты станут доступны после подключения.</p></InfoHint></div>
+          <FrameworkSelect id={`${attachmentsId}-model`} className="af-select--lg" name="analysis_model" value={modelId} disabled={busy} aria-labelledby={`${attachmentsId}-model-label`} aria-describedby={`${attachmentsId}-model-help`} onChange={event => setModelId(event.target.value)}>
+            {analysisModels.map(model => <option key={model.id} value={model.id} disabled={!model.available}>{model.label}</option>)}
+          </FrameworkSelect>
+        </section>
+        <div className="af-field guest-name">
+          <div className="guest-field-heading"><label className="af-label" htmlFor={`${attachmentsId}-name`} id={`${attachmentsId}-name-label`}>Название подбора<RequiredMark /></label>
+            <InfoHint id={`${attachmentsId}-name-help`} label="Название подбора"><p>Название вакансии или подбора.</p><p>Например: «Python-разработчик».</p></InfoHint></div>
+          <input id={`${attachmentsId}-name`} className="af-input af-input--lg" name="name" aria-labelledby={`${attachmentsId}-name-label`} aria-describedby={`${attachmentsId}-name-help`} maxLength={300} required disabled={busy} value={values.name} onChange={e => setValues({ ...values, name: e.target.value })} />
+        </div></div>
+        <section className="guest-requirements" aria-labelledby={`${attachmentsId}-requirements-label`} aria-describedby={`${attachmentsId}-requirements-note`}>
+          <div className="guest-field-heading"><h2 className="af-label" id={`${attachmentsId}-requirements-label`}>Требования к кандидату<RequiredMark /></h2>
+            <InfoHint id={`${attachmentsId}-requirements-help`} label="Требования к кандидату"><p>Для расчёта оценки нужно хотя бы одно основное требование в образовании, опыте, навыках или комментарии.</p><p>Одних стоп-факторов или желательных условий недостаточно. Остальные поля можно оставить пустыми.</p></InfoHint></div>
+          <p className="af-caption" id={`${attachmentsId}-requirements-note`}>Укажите хотя бы одно основное требование.</p>
+        <div className="guest-fields">{guestFields.map(({ key, label, hint }) => <div className={`af-field ${key === "comment" ? "guest-field--wide" : ""}`} key={key}>
           <div className="guest-field-heading"><label className="af-label" htmlFor={`${attachmentsId}-${key}`} id={`${attachmentsId}-${key}-label`}>{label}</label>
-            <InfoHint id={`${attachmentsId}-${key}-help`} label={label}>{hint}</InfoHint></div>
-          {key === "name" ? <input id={`${attachmentsId}-${key}`} className="af-input af-input--lg" name={key} aria-labelledby={`${attachmentsId}-${key}-label`} aria-describedby={`${attachmentsId}-${key}-help`} maxLength={300} required disabled={busy} value={values[key]} onChange={e => setValues({ ...values, [key]: e.target.value })} />
-            : <textarea id={`${attachmentsId}-${key}`} className="af-textarea" name={key} aria-labelledby={`${attachmentsId}-${key}-label`} aria-describedby={`${attachmentsId}-${key}-help`} rows={3} maxLength={key === "keywords" || key === "stop_factors" ? undefined : 10000} disabled={busy} value={values[key]} onChange={e => setValues({ ...values, [key]: e.target.value })} />}
-          {(key === "keywords" || key === "stop_factors") && <p className="af-caption">До 100 пунктов. По умолчанию разделяются запятыми. Если есть точка, точка с запятой или перенос строки, разделение идёт по ним, а запятые сохраняются внутри пункта.</p>}
+            <InfoHint id={`${attachmentsId}-${key}-help`} label={label}>{hint.map(paragraph => <p key={paragraph}>{paragraph}</p>)}</InfoHint></div>
+          <textarea id={`${attachmentsId}-${key}`} className="af-textarea" name={key} aria-labelledby={`${attachmentsId}-${key}-label`} aria-describedby={`${attachmentsId}-${key}-help${key === "keywords" || key === "stop_factors" ? ` ${attachmentsId}-${key}-format` : ""}`} rows={3} maxLength={key === "keywords" || key === "stop_factors" ? undefined : 10000} disabled={busy} value={values[key]} onChange={e => setValues({ ...values, [key]: e.target.value })} />
+          {(key === "keywords" || key === "stop_factors") && <p id={`${attachmentsId}-${key}-format`} className="af-caption">Через запятую или по одному в строке · до 100 пунктов.</p>}
         </div>)}</div>
         <RequirementPreview profile={{...values,keywords:requirementList(values.keywords),stop_factors:requirementList(values.stop_factors)}} />
+        </section>
         <section className="guest-attachments" aria-labelledby={`${attachmentsId}-heading`}>
-          <div className="guest-field-heading"><h2 className="af-label" id={`${attachmentsId}-heading`}>Резюме или ZIP-архив</h2>
-            <InfoHint id={`${attachmentsId}-help`} label="Резюме или ZIP-архив">Прикрепите резюме кандидатов отдельными файлами или ZIP-архивом. Форматы: PDF, DOCX, DOC, RTF, TXT, ZIP. До 50 файлов по 50 МБ, всего — до 250 МБ. PDF может содержать нескольких кандидатов.</InfoHint></div>
+          <div className="guest-field-heading"><h2 className="af-label" id={`${attachmentsId}-heading`}>Резюме или ZIP-архив<RequiredMark /></h2>
+            <InfoHint id={`${attachmentsId}-help`} label="Резюме или ZIP-архив"><p>Загрузите хотя бы одно резюме или ZIP-архив.</p><p>Поддерживаются PDF, DOCX, DOC, RTF и TXT. Один PDF может содержать несколько кандидатов.</p><p>До 50 файлов по 50 МБ, всего до 250 МБ.</p></InfoHint></div>
           <div className="guest-attachment-control"><Button secondary className="af-btn--lg" disabled={busy} aria-describedby={`${attachmentsId}-help ${attachmentsId}-status`} onClick={() => fileInput.current?.click()}>
             <Paperclip className="af-btn__icon" size={24} aria-hidden="true" />{files.length ? "Изменить файлы" : "Прикрепить файлы"}
           </Button><p className="af-caption" id={`${attachmentsId}-status`} role="status">{files.length ? `Выбрано файлов: ${files.length} · ${fileSize(files.reduce((sum, file) => sum + file.size, 0))}` : "Файлы пока не выбраны"}</p></div>
-          <input ref={fileInput} type="file" multiple hidden accept=".pdf,.zip,.docx,.doc,.rtf,.txt" aria-label="Резюме или ZIP-архив" disabled={busy} onChange={e => {
+          <input ref={fileInput} type="file" multiple hidden accept=".pdf,.zip,.docx,.doc,.rtf,.txt" aria-label="Резюме или ZIP-архив" aria-required="true" aria-describedby={`${attachmentsId}-help`} disabled={busy} onChange={e => {
             const selected = Array.from(e.target.files || []);
             if (selected.length) { setFiles(selected); setError(""); }
             e.currentTarget.value = "";
@@ -156,23 +177,8 @@ export function Guest() {
           <dl className="guest-processing-counts"><div><dt>{plural(report.source_count, ["источник", "источника", "источников"])}</dt><dd>{report.source_count}</dd></div><div><dt>{plural(report.candidate_count, ["кандидат", "кандидата", "кандидатов"])}</dt><dd>{report.candidate_count}</dd></div><div><dt>оценок</dt><dd>{report.candidate_count ? `${report.completed_count} из ${report.candidate_count}` : report.completed_count}</dd></div></dl>
           {report.status !== "completed" && <p>{statusDescription[report.status]}</p>}
         </div>
-        {!!rankedResults.length && <p className="af-caption guest-results-order">По убыванию основного балла{rankedResults.some(result => result.evaluations.length > 1) ? " · по наибольшей оценке кандидата" : ""}</p>}
-        <h2 className="sr-only">Оценки кандидатов</h2>
-        <div className="guest-candidates">{rankedResults.map((result, index) => <details key={result.file_id} className="guest-candidate" hidden={index >= shownCandidates} open={expandedCandidates[result.file_id] ?? index === 0}
-          onToggle={event => { const open = event.currentTarget.open; setExpandedCandidates(current => current[result.file_id] === open ? current : { ...current, [result.file_id]: open }); }}>
-          <summary className="guest-candidate-heading">
-            <ChevronRight className="guest-candidate-chevron" size={22} aria-hidden="true" />
-            <div className="guest-candidate-name"><h3>{[result.candidate.last_name, result.candidate.first_name, result.candidate.middle_name].filter(Boolean).join(" ") || "Имя не указано"}</h3>
-            </div>
-            <div className="guest-candidate-score"><span className="sr-only">{result.evaluations.length > 1 ? "Оценки" : "Основная оценка"}</span>
-              {result.evaluations.map(evaluation => <span className="guest-score-value" key={evaluation.target_id}><Score rating={evaluation} />{ratingScoreValue(evaluation)!=null&&<span className="guest-score-scale">из 100</span>}</span>)}
-            </div>
-          </summary>
-          <div className="guest-candidate-body">{result.evaluations.map(evaluation => <div key={evaluation.target_id}>
-            {result.evaluations.length > 1 && <div className="guest-rating-score"><span>Основная оценка</span><Score rating={evaluation} />{ratingScoreValue(evaluation)!=null&&<span>из 100</span>}</div>}
-            <RatingAnalysis rating={evaluation} />
-          </div>)}</div></details>)}</div>
-        {rankedResults.length > shownCandidates && <Button secondary className="af-btn--clear guest-show-more" onClick={() => setVisibleCandidates(rankedResults.length)}>Ещё {rankedResults.length - shownCandidates} {plural(rankedResults.length - shownCandidates, ["кандидат", "кандидата", "кандидатов"])}<ChevronRight size={18} aria-hidden="true" /></Button>}
+        <ReportDashboard key={report.task_id} report={report} />
+        <ReportDocument report={report} />
         {report.errors.map((item, i) => <p className="af-alert af-alert--warning" key={i}>{item.code === "PROCESSING_TIMEOUT"
           ? `Для одного резюме истёк лимит времени оценки. Готовые оценки сохранены.${!complete(report.status) ? " Обработка остальных резюме продолжается." : ""}`
           : item.message}</p>)}
