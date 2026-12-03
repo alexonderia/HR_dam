@@ -14,7 +14,8 @@ function boundedLifetime(name: string, fallback: number, ceiling: number) {
   return value;
 }
 export const guestAbsoluteTtlMs = boundedLifetime("GUEST_ABSOLUTE_TTL_MS", 86400000, 86400000);
-export const guestResultTtlMs = boundedLifetime("GUEST_RESULT_TTL_MS", 7200000, 7200000);
+export const guestResultTtlMs = boundedLifetime("GUEST_RESULT_TTL_MS", 172800000, 172800000);
+export const guestMetadataTtlMs = guestAbsoluteTtlMs + guestResultTtlMs;
 export const queueTimeoutMs = boundedLifetime("PROCESSING_QUEUE_TIMEOUT_MS", 86400000, 86400000);
 export function processingTimeoutMs() { return boundedLifetime("PROCESSING_TIMEOUT_MS", 1800000, 86400000); }
 export function activeWorkMs(job: Job, now = Date.now()): number {
@@ -40,32 +41,32 @@ export function beginWork(job: Job, runId: string, now = Date.now()) {
   delete job.retry_waiting_since;
 }
 export function taskQueueDeadline(task: Task, now = Date.now()) {
-  return new Date(Math.min(now + queueTimeoutMs, task.mode === "guest" ? Date.parse(task.created_at) + guestAbsoluteTtlMs : Infinity)).toISOString();
+  return new Date(Math.min(now + queueTimeoutMs, Date.parse(task.created_at) + guestAbsoluteTtlMs)).toISOString();
 }
 export function newTask(mode: ProcessingMode, owner: string, name: string, requirements: ProcessingTarget[], now = Date.now()): Task {
   return { id: randomUUID(), timing_version: 2, mode, owner, name, requirements, created_at: new Date(now).toISOString(),
-    expires_at: new Date(now + guestAbsoluteTtlMs).toISOString(), deadline: new Date(Math.min(now + queueTimeoutMs, mode === "guest" ? now + guestAbsoluteTtlMs : Infinity)).toISOString(),
+    expires_at: new Date(now + guestAbsoluteTtlMs).toISOString(), deadline: new Date(Math.min(now + queueTimeoutMs, now + guestAbsoluteTtlMs)).toISOString(),
     upload_deadline: new Date(now + Number(process.env.UPLOAD_TIMEOUT_MS || 600000)).toISOString(), status: "uploading",
     source_ids: [], files: [], jobs: [], accepted_event_id: randomUUID() };
 }
 export function live(task: Task, now = Date.now()) {
-  if (task.deleted_at || (task.mode === "guest" && now >= Date.parse(task.expires_at))) throw new AccessError(410, "Срок доступа к данным завершён.");
+  if (task.deleted_at || now >= Date.parse(task.expires_at)) throw new AccessError(410, "Срок доступа к данным завершён.");
 }
 export function finish(task: Task, at: number) {
   if (task.finished_at) return;
-  const successful = task.jobs.filter(j => j.operation === "evaluate" && j.applied && !j.projection_error && j.result?.status === "completed").length;
-  const errors = task.jobs.some(j => j.projection_error || j.result?.status === "failed" || (j.result?.status === "completed" && "errors" in j.result && j.result.errors.length));
+  const successful = task.jobs.filter(j => j.operation === "evaluate" && j.applied && j.result?.status === "completed").length;
+  const errors = task.jobs.some(j => j.result?.status === "failed" || (j.result?.status === "completed" && "errors" in j.result && j.result.errors.length));
   task.status = successful ? errors ? "partially_completed" : "completed" : "failed";
   task.finished_at = new Date(at).toISOString();
-  if (task.mode === "guest") task.expires_at = new Date(Math.min(at + guestResultTtlMs, Date.parse(task.created_at) + guestAbsoluteTtlMs)).toISOString();
+  task.expires_at = new Date(at + guestResultTtlMs).toISOString();
 }
 export function expireWork(task: Task, now = Date.now()) {
   if (task.deleted_at) return;
   const workDeadline = Math.min(Date.parse(task.deadline),
-    task.mode === "guest" ? Date.parse(task.created_at) + guestAbsoluteTtlMs : Infinity);
+    Date.parse(task.created_at) + guestAbsoluteTtlMs);
   const uploadDeadline = Math.min(workDeadline, Date.parse(task.upload_deadline));
   // Older versions marked expired uploads failed but kept their blobs for the report TTL.
-  if (task.mode === "guest" && task.status === "failed" && !task.jobs.length &&
+  if (task.status === "failed" && !task.jobs.length &&
       now >= uploadDeadline && Date.parse(task.finished_at || "") === uploadDeadline) {
     closeGuestUpload(task, uploadDeadline);
     return;
@@ -82,12 +83,12 @@ export function expireWork(task: Task, now = Date.now()) {
   }
   const deadline = task.status === "uploading" ? uploadDeadline : workDeadline;
   if (now < deadline) return;
-  if (task.mode === "guest" && task.status === "uploading") {
+  if (task.status === "uploading") {
     abortGuestUpload(task, deadline);
     return;
   }
-  if (!task.jobs.length && task.status !== "uploading") for (const file of task.files.filter(f => task.source_ids.includes(f.file_id)))
-    assignJob(task, file, !file.target_resume_id && ["application/pdf", "application/zip"].includes(file.mime_type) ? "prepare" : "evaluate");
+  if (!task.jobs.length) for (const file of task.files.filter(f => task.source_ids.includes(f.file_id)))
+    assignJob(task, file, ["application/pdf", "application/zip"].includes(file.mime_type) ? "prepare" : "evaluate");
   for (const job of task.jobs) if (!job.applied) {
     // A valid saved result survives a lost publication confirm.
     if (!job.result || job.result.status !== "completed") job.result = { status: "failed", error: { code: "PROCESSING_TIMEOUT", message: "Время обработки истекло." } };
@@ -98,7 +99,7 @@ export function expireWork(task: Task, now = Date.now()) {
 }
 
 export function abortGuestUpload(task: Task, at = Date.now()) {
-  if (task.mode !== "guest" || task.status !== "uploading" || task.deleted_at) return;
+  if (task.status !== "uploading" || task.deleted_at) return;
   finish(task, at);
   closeGuestUpload(task, at);
 }

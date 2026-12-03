@@ -66,7 +66,7 @@ def verify_delivery(body, properties, mode, operation, public_key, now=None):
         command = json.loads(body, object_pairs_hook=unique_object)
         if not isinstance(command, dict) or set(command) != FIELDS:
             raise InvalidJob()
-        if command["mode"] != mode or command["operation"] != operation:
+        if mode != "guest" or command["mode"] != mode or command["operation"] != operation:
             raise InvalidJob()
         if any(not isinstance(command[k], str) or not UUID.fullmatch(command[k])
                for k in ("job_id", "task_id", "file_id")):
@@ -122,7 +122,9 @@ def verify_delivery(body, properties, mode, operation, public_key, now=None):
 
 def api_address(value, mode):
     url = urlsplit(value)
-    prefix = "/internal/guest" if mode == "guest" else "/internal/app"
+    if mode != "guest":
+        raise ValueError("Only guest processing is supported")
+    prefix = "/internal/guest"
     if url.scheme not in {"http", "https"} or not url.hostname or url.username or url.password or url.query or url.fragment or url.path.rstrip("/") != prefix:
         raise ValueError(f"Invalid {mode} API configuration")
     return value.rstrip("/")

@@ -27,7 +27,6 @@ test("expired guest uploads become eligible for deletion, including uploads fail
   assert.equal(accepted.deleted_at, undefined);
 });
 import { processingCommandSchema, processingEventSchema, evaluateResultSchema, evaluationSchema } from "@hr/contracts";
-import { createAuthCheck } from "../apps/auth-check/src/app.js";
 
 const pair = () => generateKeyPairSync("rsa", { modulusLength: 2048, publicKeyEncoding: { type: "spki", format: "pem" }, privateKeyEncoding: { type: "pkcs8", format: "pem" } });
 const keys = pair();
@@ -41,11 +40,11 @@ class MemoryStore implements TaskStore {
   }
   async *list() { yield* this.values.keys(); }
 }
-async function setup(mime = "text/plain", mode: "guest" | "authorized" = "guest") {
+async function setup(mime = "text/plain", mode: "guest" = "guest", signingKeys = keys) {
   const store = new MemoryStore(), sent: Publication[] = [];
   let failPublish = false;
   const engine = new ProcessingEngine(mode, store, { put: async () => {}, get: async () => Readable.from([]), remove: async () => {} },
-    { publish: async message => { if (failPublish) throw new Error("confirm lost"); sent.push(structuredClone(message)); } }, { privateKey: keys.privateKey, publicKey: keys.publicKey });
+    { publish: async message => { if (failPublish) throw new Error("confirm lost"); sent.push(structuredClone(message)); } }, { privateKey: signingKeys.privateKey, publicKey: signingKeys.publicKey });
   const task = newTask(mode, "test-owner", "Synthetic resume", [{ id: randomUUID(), name: "Test target", education: "", experience: "", keywords: ["TypeScript"], stop_factors: [], comment: "" }]);
   const fileId = randomUUID(); task.files = [{ file_id: fileId, file_name: "synthetic.txt", mime_type: mime, size_bytes: 5, sha256: "a".repeat(64), key: "technical/key" }]; task.source_ids = [fileId];
   await store.create(task); await engine.accept(task.id); await engine.event(sent[0].body);
@@ -180,8 +179,8 @@ test("prepare fan-out is idempotent after publication failure", async () => {
   assert.equal(saved.jobs.filter(j => j.operation === "evaluate").length, 2);
   assert.equal(r.sent.filter(m => m.kind === "command" && m.body.operation === "evaluate").length, 2);
 });
-test("foreign mode keys and evaluate output permission are rejected before storage reads", async () => {
-  const r = await setup(), foreign = await setup("text/plain", "authorized"), job = r.task.jobs[0];
+test("foreign keys and evaluate output permission are rejected before storage reads", async () => {
+  const r = await setup(), foreign = await setup("text/plain", "guest", pair()), job = r.task.jobs[0];
   const count = foreign.store.reads;
   await assert.rejects(foreign.engine.authorize(`Bearer ${r.engine.token(job)}`, job.job_id, "input:read"), (e: unknown) => e instanceof AccessError && e.status === 401);
   assert.equal(foreign.store.reads, count);
@@ -196,25 +195,7 @@ test("deletion fences concurrent result writes and expiry uses the original dead
   await assert.rejects(r.engine.result(auth.claims, evaluation(r.task)), (e: unknown) => e instanceof AccessError && e.status === 410);
   const t = newTask("guest", "owner", "test", [], Date.now() - 3600000); t.status = "queued";
   t.deadline = new Date(Date.now() - 1800000).toISOString(); expireWork(t);
-  assert.equal(t.finished_at, t.deadline); assert.equal(Date.parse(t.expires_at), Date.parse(t.deadline) + 7200000);
-});
-test("auth-check enforces policies, rejects forged/expired cookies and clears invalid sessions", async () => {
-  const app = createAuthCheck(keys.publicKey, false), server = app.listen(0, "127.0.0.1");
-  await new Promise<void>(resolve => server.once("listening", resolve));
-  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  const now = Math.floor(Date.now() / 1000);
-  const cookie = `hr_session=${signToken({ iss: "hr-auth", aud: "hr-browser", sub: randomUUID(), sid: randomUUID(), name: "Synthetic user", iat: now, exp: now + 900 }, keys.privateKey, "hr-session+jwt")}`;
-  try {
-    assert.equal((await fetch(`${base}/verify`, { headers: { "X-Access-Policy": "guest" } })).status, 204);
-    assert.equal((await fetch(`${base}/verify`, { headers: { "X-Access-Policy": "authorized" } })).status, 401);
-    assert.equal((await fetch(`${base}/verify`, { headers: { Cookie: cookie, "X-Access-Policy": "guest" } })).status, 403);
-    assert.equal((await fetch(`${base}/verify`, { headers: { Cookie: cookie, "X-Access-Policy": "authorized" } })).status, 204);
-    const invalid = await fetch(`${base}/session`, { headers: { Cookie: "hr_session=forged" } });
-    assert.equal(invalid.status, 401); assert.match(invalid.headers.get("set-cookie")!, /Max-Age=0/);
-    assert.equal((await (await fetch(`${base}/session`)).json()).mode, "guest");
-    const expired = `hr_session=${signToken({ iss: "hr-auth", aud: "hr-browser", sub: randomUUID(), sid: randomUUID(), name: "Synthetic user", iat: now - 1000, exp: now - 1 }, keys.privateKey, "hr-session+jwt")}`;
-    assert.equal((await fetch(`${base}/verify`, { headers: { Cookie: expired, "X-Access-Policy": "guest" } })).status, 401);
-  } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+  assert.equal(t.finished_at, t.deadline); assert.equal(Date.parse(t.expires_at), Date.parse(t.deadline) + 172800000);
 });
 test("a sibling retry deadline does not discard a valid result from the earlier job", async () => {
   const r = await setup(), job = r.task.jobs[0];
@@ -232,11 +213,6 @@ test("DLQ accounts a confirmed prepare failure without publishing another comman
   await r.engine.dead(r.sent.at(-1)!.body);
   assert.equal((await r.store.read(r.task.id))!.task.status, "failed");
   assert.equal(r.sent.length, before);
-});
-test("the guest absolute TTL does not invalidate an explicit authorized retry days later", () => {
-  const t = newTask("authorized", "owner", "test", [], Date.now() - 172800000);
-  t.status = "queued"; t.deadline = new Date(Date.now() + 60000).toISOString();
-  expireWork(t); assert.equal(t.status, "queued");
 });
 test("current file, operation and attempt are checked against persisted work", async () => {
   const r = await setup(), job = r.task.jobs[0];
@@ -283,25 +259,13 @@ test("processing accepts contact provenance and evidence ratings, rejecting forg
   }
 });
 
-test("prepare outputs inherit manual contacts while internal input hides storage keys and retry leases", async () => {
-  const r = await setup("application/zip", "authorized"), job = r.task.jobs[0];
-  const candidate = { last_name: "Тестова", first_name: "Анна", middle_name: null, phone: "+79000000001" };
-  await mutateTask(r.store, r.task.id, task => { Object.assign(task.files[0], { candidate_hint: candidate, target_updated_at: "internal-lease" }); });
-  const auth = await r.engine.authorize(`Bearer ${r.engine.token(job)}`, job.job_id, "output:write");
-  const output = await r.engine.registerOutput(auth.claims, { file_id: randomUUID(), source_file_id: job.file_id,
-    file_name: "prepared.pdf", mime_type: "application/pdf", size_bytes: 5, sha256: "b".repeat(64), key: "secret-storage-key", output_key: "resume-1" });
-  assert.deepEqual(output.candidate_hint, candidate);
-  const task = (await r.store.read(r.task.id))!.task, input = r.engine.input(task, task.jobs[0], "/internal");
-  for (const key of ["key", "candidate_hint", "target_updated_at", "output_key"]) assert.ok(!(key in input.file), key);
-});
-
 test("a long queue does not consume execution time and redelivery cannot renew it", async t => {
-  const r = await setup('text/plain', 'authorized'), job = r.task.jobs[0];
+  const r = await setup('text/plain', 'guest'), job = r.task.jobs[0];
   const initial=Date.now();let now=initial;
   t.mock.method(Date,'now',()=>now);
   now+=3*3600000;
   const auth=await r.engine.authorize(`Bearer ${r.engine.token(job)}`,job.job_id,'input:read');
-  assert.equal(r.engine.input(auth.task,auth.job,'/internal/app').should_process,true);
+  assert.equal(r.engine.input(auth.task,auth.job,'/internal/guest').should_process,true);
   assert.equal(auth.job.work_deadline,undefined);
   expireWork(auth.task,now);assert.equal(auth.task.status,'queued');
   await r.engine.progress(auth.claims,{job_id:job.job_id,attempt:1,status:'processing'});
@@ -319,7 +283,7 @@ test("a long queue does not consume execution time and redelivery cannot renew i
 });
 
 test("an expired active resume does not expire its queued siblings or later PDF children",async t=>{
-  const r=await setup('application/pdf','authorized');const initial=Date.now();let now=initial;
+  const r=await setup('application/pdf','guest');const initial=Date.now();let now=initial;
   t.mock.method(Date,'now',()=>now);
   await mutateTask(r.store,r.task.id,task=>{
     const queued={...task.files[0],file_id:randomUUID(),file_name:'second.txt',mime_type:'text/plain'};
@@ -338,7 +302,7 @@ test("an expired active resume does not expire its queued siblings or later PDF 
 });
 
 test("PDF preparation cannot spend the execution budget of children waiting in the queue",async t=>{
- const r=await setup('application/pdf','authorized'),parent=r.task.jobs[0];let now=Date.now();
+ const r=await setup('application/pdf','guest'),parent=r.task.jobs[0];let now=Date.now();
  t.mock.method(Date,'now',()=>now);
  const auth=await r.engine.authorize(`Bearer ${r.engine.token(parent)}`,parent.job_id,'result:write');
  await r.engine.progress(auth.claims,{job_id:parent.job_id,attempt:1,status:'processing'});
@@ -354,7 +318,7 @@ test("PDF preparation cannot spend the execution budget of children waiting in t
 });
 
 test("all 15 queued resumes complete even when their combined runtime exceeds 30 minutes",async t=>{
- const r=await setup('text/plain','authorized');let now=Date.now();t.mock.method(Date,'now',()=>now);
+ const r=await setup('text/plain','guest');let now=Date.now();t.mock.method(Date,'now',()=>now);
  await mutateTask(r.store,r.task.id,task=>{
   for(let i=1;i<15;i++){
    const file={...task.files[0],file_id:randomUUID(),file_name:`resume-${i}.txt`};task.files.push(file);
@@ -374,15 +338,16 @@ test("all 15 queued resumes complete even when their combined runtime exceeds 30
  assert.equal(done.status,'completed');assert.equal(done.jobs.filter(j=>j.applied).length,15);
 });
 
-test("queue waiting remains bounded and never extends a guest's absolute lifetime",()=>{
+test("queue waiting remains bounded while an expired task's report gets its own 48 hours",()=>{
  const now=Date.now(),task=newTask('guest','test','bounded',[],now);
  task.status='queued';task.files=[{file_id:randomUUID(),file_name:'test.txt',mime_type:'text/plain',size_bytes:1,sha256:'a'.repeat(64),key:'test'}];task.source_ids=[task.files[0].file_id];
  expireWork(task,now+25*3600000);
- assert.equal(task.status,'failed');assert.ok(Date.parse(task.expires_at)<=now+24*3600000);
+ assert.equal(task.status,'failed');assert.equal(task.finished_at,task.deadline);
+ assert.equal(Date.parse(task.expires_at),Date.parse(task.deadline)+48*3600000);
 });
 
 test("a durable result survives execution expiry while its publication is retried",async t=>{
- const r=await setup('text/plain','authorized'),job=r.task.jobs[0];let now=Date.now();t.mock.method(Date,'now',()=>now);
+ const r=await setup('text/plain','guest'),job=r.task.jobs[0];let now=Date.now();t.mock.method(Date,'now',()=>now);
  const auth=await r.engine.authorize(`Bearer ${r.engine.token(job)}`,job.job_id,'result:write');
  await r.engine.progress(auth.claims,{job_id:job.job_id,attempt:1,status:'processing'});
  r.failure(true);await assert.rejects(r.engine.result(auth.claims,evaluation(r.task)));
@@ -390,13 +355,13 @@ test("a durable result survives execution expiry while its publication is retrie
  const task=(await r.store.read(r.task.id))!.task;expireWork(task,now);
  assert.equal(task.jobs[0].result?.status,'completed');assert.equal(task.jobs[0].applied,undefined);
  const replay=await r.engine.authorize(`Bearer ${r.engine.token(job)}`,job.job_id,'input:read');
- assert.equal(r.engine.input(replay.task,replay.job,'/internal/app').work_deadline,undefined);
+ assert.equal(r.engine.input(replay.task,replay.job,'/internal/guest').work_deadline,undefined);
  r.failure(false);await r.engine.result(auth.claims,evaluation(r.task));await r.engine.event(r.sent.at(-1)!.body);
  assert.equal((await r.store.read(task.id))!.task.status,'completed');
 });
 
 test("retry waits do not consume active budget, and an older delivery cannot pause its successor",async t=>{
- const r=await setup('text/plain','authorized'),job=r.task.jobs[0];let now=Date.now();t.mock.method(Date,'now',()=>now);
+ const r=await setup('text/plain','guest'),job=r.task.jobs[0];let now=Date.now();t.mock.method(Date,'now',()=>now);
  const first=randomUUID(),second=randomUUID();
  const a=await r.engine.authorize(`Bearer ${r.engine.token(job)}`,job.job_id,'progress:write',first);
  await r.engine.progress(a.claims,{job_id:job.job_id,attempt:1,status:'processing',run_id:first});

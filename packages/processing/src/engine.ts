@@ -6,8 +6,7 @@ import type { BlobStore, Job, Publication, Publisher, Task, TaskStore, StoredFil
 export const jobPermissions = (operation: "prepare" | "evaluate") => ["input:read", "file:read", "progress:write", "result:write", ...(operation === "prepare" ? ["output:write"] : [])];
 export class ProcessingEngine {
   constructor(readonly mode: ProcessingMode, readonly store: TaskStore, readonly blobs: BlobStore,
-    readonly publisher: Publisher, readonly keys: { privateKey: string; publicKey: string },
-    readonly project?: (task: Task, job: Job) => Promise<Job["receipt"]>) {}
+    readonly publisher: Publisher, readonly keys: { privateKey: string; publicKey: string }) {}
 
   token(job: Job) {
     return signToken({ iss: `hr-${this.mode}-jobs`, aud: `hr-${this.mode}-job-api`, sub: job.job_id,
@@ -16,7 +15,7 @@ export class ProcessingEngine {
     this.keys.privateKey, "hr-processing-job+jwt");
   }
   async authorize(authorization: string | undefined, jobId: string, permission: string, runId?: string) {
-    // Cryptographic mode/issuer checks precede any storage access (including PostgreSQL).
+    // Cryptographic mode/issuer checks precede any storage access.
     if (!authorization?.startsWith("Bearer ")) throw new AccessError(401);
     const c = verifyToken(authorization.slice(7), this.keys.publicKey, "hr-processing-job+jwt", `hr-${this.mode}-jobs`, `hr-${this.mode}-job-api`);
     if (runId) c.run_id = runId;
@@ -45,7 +44,7 @@ export class ProcessingEngine {
       if (task.status !== "uploading") throw new AccessError(409);
       if (!task.source_ids.length || !task.requirements.length || Date.now() >= Date.parse(task.upload_deadline)) throw new AccessError(422, "Загрузка не завершена.");
       task.status = "queued";
-      task.deadline = task.timing_version === 2 ? taskQueueDeadline(task) : new Date(Math.min(Date.now() + processingTimeoutMs(), task.mode === "guest" ? Date.parse(task.created_at) + guestAbsoluteTtlMs : Infinity)).toISOString();
+      task.deadline = task.timing_version === 2 ? taskQueueDeadline(task) : new Date(Math.min(Date.now() + processingTimeoutMs(), Date.parse(task.created_at) + guestAbsoluteTtlMs)).toISOString();
       return [{ kind: "event", body: { event_id: task.accepted_event_id, event_type: "task.accepted", task_id: task.id, mode: this.mode, deadline: task.deadline } }];
     });
     await this.dispatch(changed.task, changed.messages);
@@ -123,7 +122,7 @@ export class ProcessingEngine {
       if (task.files.length >= 400 || task.files.filter(f => f.source_file_id === job.file_id).length >= 200 ||
         task.files.filter(f => f.source_file_id === job.file_id).reduce((n, f) => n + f.size_bytes, file.size_bytes) > 262144000) throw new AccessError(422, "Превышен лимит выделенных файлов.");
       const source = task.files.find(f => f.file_id === job.file_id)!;
-      selected = { ...file, ...(source.candidate_hint ? { candidate_hint: source.candidate_hint } : {}) };
+      selected = { ...file };
       task.files.push(selected);
     });
     return selected!;
@@ -167,20 +166,10 @@ export class ProcessingEngine {
     const event = processingEventSchema.parse(input);
     if (event.mode !== this.mode) throw new AccessError(422);
     let record = await this.store.read(event.task_id);
-    if (!record || record.task.deleted_at || (this.mode === "guest" && Date.now() >= Date.parse(record.task.expires_at))) return;
-    // Project business data before marking an event applied. The DB receipt is idempotent.
-    let receipt: Job["receipt"];
-    let projectionError: string | undefined;
+    if (!record || record.task.deleted_at || Date.now() >= Date.parse(record.task.expires_at)) return;
     if (event.event_type !== "task.accepted") {
       const job = record.task.jobs.find(j => j.job_id === event.job_id);
       if (!job || job.attempt !== event.attempt || job.result_id !== event.result_id || job.event_id !== event.event_id || !job.result || event.deadline !== job.deadline || event.event_type !== `${job.operation}.${job.result.status}`) throw new AccessError(422, "Событие не соответствует сохранённому результату.");
-      if (!job.applied && Date.now() < Date.parse(job.deadline) && this.project) {
-        try { receipt = await this.project(record.task, job); }
-        catch (error) {
-          if (error instanceof AccessError && [409, 422].includes(error.status)) projectionError = error.message;
-          else throw error;
-        }
-      }
     }
     const changed = await mutateTask(this.store, event.task_id, task => {
       if (task.deleted_at) return;
@@ -191,7 +180,7 @@ export class ProcessingEngine {
       if (event.event_type === "task.accepted") {
         if (event.event_id !== task.accepted_event_id) throw new AccessError(422);
         for (const file of task.files.filter(f => task.source_ids.includes(f.file_id))) {
-          const operation = !file.target_resume_id && ["application/zip", "application/pdf"].includes(file.mime_type) ? "prepare" : "evaluate";
+          const operation = ["application/zip", "application/pdf"].includes(file.mime_type) ? "prepare" : "evaluate";
           messages.push(command(assignJob(task, file, operation)));
         }
       } else {
@@ -200,8 +189,7 @@ export class ProcessingEngine {
           const file = task.files.find(f => f.file_id === output.file_id)!;
           messages.push(command(assignJob(task, file, "evaluate")));
         }
-        job.applied = true; job.confirmed = true; if (receipt) job.receipt = receipt;
-        if (projectionError) job.projection_error = projectionError;
+        job.applied = true; job.confirmed = true;
       }
       if (task.jobs.length && task.jobs.every(j => j.applied)) finish(task, Date.now());
       return messages;
@@ -245,7 +233,5 @@ export class ProcessingEngine {
       }
       if (!("job_id" in body) || task.jobs.every(j => j.applied)) finish(task, Date.now());
     });
-    if (this.project) for (const job of changed.task.jobs) if (job.applied && job.result?.status === "failed")
-      await this.project(changed.task, job);
   }
 }

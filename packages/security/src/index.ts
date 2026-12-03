@@ -1,4 +1,4 @@
-import { createPrivateKey, createPublicKey, sign, verify, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 export class AccessError extends Error {
@@ -57,21 +57,4 @@ export function checkOrigin(method: string, origin: string | undefined, allowed:
     } catch { /* Invalid origins fail closed below. */ }
   }
   throw new AccessError(403, "Недопустимый источник запроса.");
-}
-export const sessionCookieName = "hr_session";
-export function readSession(header: string | undefined, key: string) {
-  const token = cookieValue(header, sessionCookieName);
-  if (!token) return null;
-  const claims = verifyToken(token, key, "hr-session+jwt", "hr-auth", "hr-browser");
-  if (typeof claims.sid !== "string" || typeof claims.name !== "string") throw new AccessError(401);
-  return claims;
-}
-export function hashPassword(password: string) {
-  const salt = randomBytes(16).toString("hex");
-  return `scrypt:${salt}:${scryptSync(password, salt, 64).toString("hex")}`;
-}
-export function checkPassword(password: string, hash: string) {
-  const [kind, salt, hex] = hash.split(":");
-  if (kind !== "scrypt" || !/^[a-f0-9]{32}$/.test(salt) || !/^[a-f0-9]{128}$/.test(hex)) return false;
-  return timingSafeEqual(scryptSync(password, salt, 64), Buffer.from(hex, "hex"));
 }

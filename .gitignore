@@ -17,4 +17,5 @@ logs/
 **/logs/
 /.DS_Store
 /data.json
+/var/
 /resume-analyzer-source.tar.gz

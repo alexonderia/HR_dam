@@ -1,15 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { z } from "zod";
-import { guestCriteriaSchema, ratingEvidence, explainEvidenceRating, verifiedRatingView } from "@hr/contracts";
+import { guestSubmissionCriteriaSchema, ratingEvidence, explainEvidenceRating, verifiedRatingView } from "@hr/contracts";
 import { AccessError } from "@hr/security";
-import { newTask, mutateTask, live, expireWork, guestAbsoluteTtlMs, inspectUpload, type ObjectStore, type GuestTaskStore, type ProcessingEngine, type Task, type IncomingFile } from "@hr/processing";
+import { newTask, mutateTask, live, expireWork, terminal, guestMetadataTtlMs, inspectUpload, type LocalStore, type GuestTaskStore, type ProcessingEngine, type Task, type IncomingFile } from "@hr/processing";
 import { AdmissionQueue } from "./admission.js";
 
 export const digest = (s: string) => createHash("sha256").update(s).digest("hex");
 export class GuestService {
   readonly admission: AdmissionQueue;
-  constructor(readonly objects: ObjectStore, readonly store: GuestTaskStore, readonly engine: ProcessingEngine) { this.admission = new AdmissionQueue(objects); }
+  constructor(readonly objects: LocalStore, readonly store: GuestTaskStore, readonly engine: ProcessingEngine) { this.admission = new AdmissionQueue(objects); }
   async begin(owner: string, idempotency: string, fingerprint: string, permit: string) {
     z.string().min(16).max(200).regex(/^[\w-]+$/).parse(idempotency);
     z.string().regex(/^[a-f0-9]{64}$/).parse(fingerprint); z.uuid().parse(permit);
@@ -18,7 +18,8 @@ export class GuestService {
     if (!existing) {
       const task = newTask("guest", owner, "Гостевая обработка", []);
       await this.admission.claim(permit, owner, task.id);
-      if (await this.objects.conditional(key, { task_id: task.id, fingerprint, expires_at: task.expires_at }, null)) {
+      if (await this.objects.conditional(key, { task_id: task.id, fingerprint,
+        expires_at: new Date(Date.parse(task.created_at) + guestMetadataTtlMs).toISOString() }, null)) {
         await this.store.create(task); return { task, duplicate: false, fingerprint };
       }
       existing = await this.objects.json(key);
@@ -30,7 +31,7 @@ export class GuestService {
     live(record.task); return { task: record.task, duplicate: true, fingerprint };
   }
   async upload(task: Task, files: IncomingFile[], body: Record<string, unknown>, fingerprint: string, duplicate: boolean) {
-    const criteria = guestCriteriaSchema.parse(JSON.parse(String(body.criteria)));
+    const criteria = guestSubmissionCriteriaSchema.parse(JSON.parse(String(body.criteria)));
     const descriptions: Awaited<ReturnType<typeof inspectUpload>>[] = [];
     for (const file of files) descriptions.push(await inspectUpload(file));
     const actual = digest(JSON.stringify({ criteria, files: descriptions.map(f => ({ name: f.file_name, size: f.size_bytes, sha256: f.sha256 })) }));
@@ -64,8 +65,17 @@ export class GuestService {
     if (!record || record.task.owner !== owner) throw new AccessError(404);
     await mutateTask(this.store, id, task => { task.deleted_at ||= new Date().toISOString(); });
   }
+  async acknowledge(id: string, owner: string) {
+    const record = await this.store.read(id);
+    if (!record || record.task.owner !== owner) throw new AccessError(404);
+    await mutateTask(this.store, id, task => {
+      if (!terminal(task)) throw new AccessError(409, "Обработка ещё не завершена.");
+      task.received_at ||= new Date().toISOString();
+      task.deleted_at ||= task.received_at;
+    });
+  }
   async cleanup() {
-    // Sequential deletion bounds S3 load; this scan never restarts processing.
+    // Sequential deletion bounds disk load; this scan never restarts processing.
     let failures = 0;
     for await (const id of this.store.list()) {
       try {
@@ -75,10 +85,15 @@ export class GuestService {
         if (Date.now() >= Date.parse(task.expires_at)) task.deleted_at = new Date().toISOString();
       });
       const current = (await this.store.read(id))!.task;
-      if (!current.deleted_at) continue;
+      if (!current.deleted_at) {
+        // Only the pending report is needed after analysis. Keep file metadata
+        // for the report, but release all original/intermediate bytes.
+        if (terminal(current)) for (const file of current.files) await this.objects.remove(file.key);
+        continue;
+      }
       for await (const key of this.objects.keys(`tasks/${id}/`)) if (!key.endsWith("/state.json")) await this.objects.remove(key);
-      await mutateTask(this.store, id, task => { task.files = []; task.jobs = []; task.source_ids = []; task.requirements = []; task.name = ""; delete task.clusters; });
-      if (Date.now() >= Date.parse(current.created_at) + guestAbsoluteTtlMs) await this.objects.remove(`tasks/${id}/state.json`);
+      await mutateTask(this.store, id, task => { task.files = []; task.jobs = []; task.source_ids = []; task.requirements = []; task.name = ""; });
+      if (Date.now() >= Date.parse(current.created_at) + guestMetadataTtlMs) await this.objects.remove(`tasks/${id}/state.json`);
       } catch { failures++; }
     }
     for await (const key of this.objects.keys("idempotency/")) {
@@ -92,11 +107,13 @@ export class GuestService {
       if (match && !await this.store.read(match[1])) await this.objects.remove(key);
     }
     await this.admission.change(() => {});
+    await this.objects.cleanupStaging();
     if (failures) console.error(`Guest cleanup: ${failures} tasks retained for retry`);
   }
 }
 export function guestReport(task: Task) {
   return { task_id: task.id, status: task.status, created_at: task.created_at, expires_at: task.expires_at,
+    selection_name: task.requirements[0]?.name || null,
     finished_at: task.finished_at || null, source_count: task.source_ids.length,
     candidate_count: task.jobs.filter(j => j.operation === "evaluate").length,
     completed_count: task.jobs.filter(j => j.operation === "evaluate" && j.applied && j.result?.status === "completed").length,

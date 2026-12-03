@@ -12,7 +12,7 @@ export class ProcessingBroker implements Publisher {
   private consumers: Channel[] = [];
   private stopped = false;
   private onLost?: () => void;
-  constructor(readonly url: string, readonly mode: "guest" | "authorized", readonly token: (task: Task, jobId: string) => string,
+  constructor(readonly url: string, readonly mode: "guest", readonly token: (task: Task, jobId: string) => string,
     readonly published?: (id: string) => Promise<void>) {}
   async connect() {
     if (this.channel) return;

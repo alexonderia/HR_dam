@@ -15,8 +15,7 @@ export function RequirementPreview({ profile, clusterComment = "" }: { profile: 
   }
   const ambiguous = criteria.filter(c => c.condition?.operator === "ambiguous");
   return <div className="af-field">
-    {!mandatory.length ? <p role="status">Нет обязательных условий: оценка не будет определена. Стоп-факторы проверяются отдельно.</p>
-      : mandatory.length < 3 ? <p role="status">Указано мало условий. Высокая оценка означает совпадение только с этими требованиями.</p> : null}
+    {mandatory.length > 0 && mandatory.length < 3 && <p role="status">Указано мало условий. Высокая оценка означает совпадение только с этими требованиями.</p>}
     {!!ambiguous.length && <p role="status">Уточните условия со смешанными «и / или» или оговорками. Они останутся на уточнении до изменения формулировки.</p>}
     {!!criteria.length && <details><summary>Проверить разбор требований ({criteria.length})</summary>
       <p>Основные условия влияют на балл. Желательные проверяются отдельно. Смысловые повторы проверьте вручную.</p>

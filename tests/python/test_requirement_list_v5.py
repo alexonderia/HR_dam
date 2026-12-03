@@ -19,7 +19,7 @@ class RequirementListTests(unittest.TestCase):
 
     def test_control_profile_has_thirteen_skills(self):
         import re
-        plan = (Path(__file__).parents[2] / 'reports/resume-evaluation-improvement-plan.md').read_text()
+        plan = (Path(__file__).parents[2] / 'reports/2026-11-19 — План повышения достоверности оценки резюме.md').read_text()
         text = re.findall(r'```text\s*\n(.*?)\n```', plan, re.S)[3]
         profile = ProfileRequest(id='test', position_name='Test', keywords=requirement_list_v5(text))
         self.assertEqual(len(compile_criteria(profile)), 13)

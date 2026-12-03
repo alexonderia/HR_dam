@@ -1,9 +1,6 @@
 services:
   clamav:
     platform: linux/amd64
-  backend:
-    environment:
-      PROCESSING_TIMEOUT_MS: ${MAC_PROCESSING_TIMEOUT_MS:-10800000}
   guest-api:
     environment:
       PROCESSING_TIMEOUT_MS: ${MAC_PROCESSING_TIMEOUT_MS:-10800000}

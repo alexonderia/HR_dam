@@ -3,7 +3,7 @@ import { contactDetailsSchema } from "./contacts.js";
 import { contactsResponseSchema, extractedPersonSchema } from "./domain.js";
 import { evidenceDetailsSchema } from "./evidence.js";
 
-export const processingModeSchema = z.enum(["guest", "authorized"]);
+export const processingModeSchema = z.literal("guest");
 export const operationSchema = z.enum(["prepare", "evaluate"]);
 const identity = {
   task_id: z.uuid(), mode: processingModeSchema,

@@ -13,7 +13,7 @@ class WorkerHealthTests(unittest.TestCase):
     def test_live_and_ready_are_independent_over_http(self):
         stop = threading.Event()
         model = [False]
-        status = lambda: health_status("evaluate", {"guest": True, "authorized": True}, stop,
+        status = lambda: health_status("evaluate", {"guest": True}, stop,
                                      model_ready=lambda: model[0], model_busy=lambda: False)
         server = ThreadingHTTPServer(("127.0.0.1", 0), health_handler(status))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -35,7 +35,7 @@ class WorkerHealthTests(unittest.TestCase):
 
     def test_parser_does_not_probe_model(self):
         probe = Mock(side_effect=AssertionError("Parser must not contact Ollama"))
-        result = health_status("prepare", {"guest": True, "authorized": True}, threading.Event(), model_ready=probe)
+        result = health_status("prepare", {"guest": True}, threading.Event(), model_ready=probe)
         self.assertTrue(result["available"])
         self.assertIsNone(result["model_ready"])
         probe.assert_not_called()

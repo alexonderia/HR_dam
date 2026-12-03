@@ -25,11 +25,3 @@ export function startPolling(read: (signal: AbortSignal) => Promise<void>, optio
   void run();
   return () => { stopped = true; clearTimeout(timer); clearTimeout(timeout); request?.abort(); };
 }
-
-export function singleFlight<Args extends unknown[], Result>(operation: (...args: Args) => Promise<Result>) {
-  let pending: Promise<Result> | undefined;
-  return (...args: Args): Promise<Result> => {
-    if (!pending) pending = Promise.resolve().then(() => operation(...args)).finally(() => { pending = undefined; });
-    return pending;
-  };
-}

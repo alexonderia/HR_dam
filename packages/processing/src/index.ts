@@ -1,6 +1,6 @@
 export * from "./types.js";
 export * from "./state.js";
-export * from "./s3.js";
+export * from "./local-store.js";
 export * from "./engine.js";
 export * from "./broker.js";
 export * from "./http.js";

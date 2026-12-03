@@ -12,9 +12,9 @@ export async function probeEvaluator(url = process.env.EVALUATOR_READY_URL || "h
     const body = await response.json() as Record<string, unknown>;
     const broker = body.broker as Record<string, unknown> | undefined;
     const available = response.ok && body.operation === "evaluate" && body.available === true &&
-      body.alive === true && body.model_ready === true && broker?.guest === true && broker.authorized === true;
+      body.alive === true && body.model_ready === true && broker?.guest === true;
     return { ...unavailable, available, alive: body.alive === true, model_ready: body.model_ready === true,
-      broker_connected: broker?.guest === true && broker.authorized === true, busy: body.busy === true,
+      broker_connected: broker?.guest === true, busy: body.busy === true,
       message: available ? body.busy === true ? "Идёт анализ резюме. Следующие задания ожидают очереди." : "Анализ резюме доступен." : unavailable.message };
   } catch { return { ...unavailable }; }
 }
