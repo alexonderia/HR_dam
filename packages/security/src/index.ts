@@ -38,14 +38,25 @@ export function cookieValue(header: string | undefined, name: string) {
 export function cookie(name: string, value: string, maxAge: number, secure: boolean) {
   return `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.max(0, Math.floor(maxAge))}${secure ? "; Secure" : ""}`;
 }
+const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const localHttp = (url: URL) => url.protocol === "http:" && loopbackHosts.has(url.hostname);
 export function cookieSettings() {
   const origin = new URL(process.env.APP_ORIGIN || "http://localhost:3000");
-  const local = origin.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname);
+  const local = localHttp(origin);
   if (origin.protocol !== "https:" && !local) throw new Error("APP_ORIGIN must use HTTPS outside localhost");
   return { origin: origin.origin, secure: !local };
 }
 export function checkOrigin(method: string, origin: string | undefined, allowed: string) {
-  if (!["GET", "HEAD", "OPTIONS"].includes(method) && origin !== allowed) throw new AccessError(403, "Недопустимый источник запроса.");
+  if (["GET", "HEAD", "OPTIONS"].includes(method) || origin === allowed) return;
+  // Local browser entry points may use either the hostname or a loopback IP.
+  // Keep the configured port and restrict this exception to local HTTP only.
+  if (origin) {
+    try {
+      const expected = new URL(allowed), actual = new URL(origin);
+      if (localHttp(expected) && localHttp(actual) && expected.port === actual.port && actual.origin === origin) return;
+    } catch { /* Invalid origins fail closed below. */ }
+  }
+  throw new AccessError(403, "Недопустимый источник запроса.");
 }
 export const sessionCookieName = "hr_session";
 export function readSession(header: string | undefined, key: string) {

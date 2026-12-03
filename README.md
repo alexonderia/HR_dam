@@ -2,7 +2,9 @@
 
 Веб-приложение на React + TypeScript с Alabuga Framework, API, фоновой обработкой,
 антивирусом, PostgreSQL и S3. После подготовки окружения — `docker compose up -d --build`,
-интерфейс: http://localhost:3000.
+интерфейс: http://localhost:3000 (также http://127.0.0.1:3000).
+Для локального HTTP проверка Origin допускает `localhost`, `127.0.0.1` и `[::1]`
+на порту из `APP_ORIGIN`; для HTTPS требуется точное совпадение с `APP_ORIGIN`.
 
 [Карта документации: где и что описано](docs/README.md).
 

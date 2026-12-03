@@ -107,7 +107,7 @@ export function Guest({ onLogin }: { onLogin: () => void }) {
       const result = await sessionApi<Report>("/guest/tasks", { method: "POST", headers: { "Idempotency-Key": attempt.current!.key, "X-Submission-Digest": fingerprint, "X-Upload-Permit": ticket.id }, body: form });
       if (mounted.current) { localStorage.setItem("hr_guest_task", result.task_id); setReport(result); setTaskId(result.task_id); setStage(""); }
     } catch (e) { if (mounted.current) setError((e as Error).message); }
-    finally { if (mounted.current) setBusy(false); }
+    finally { if (mounted.current) { setBusy(false); setStage(""); } }
   };
   return <Framework className="guest-app"><div className={`guest-page ${report ? "guest-page--report" : ""}`}>
     <header className="guest-header"><img src="/assets/brand/brand-54ddb68464f478e321f2.webp" alt="Алабуга" />
@@ -173,7 +173,9 @@ export function Guest({ onLogin }: { onLogin: () => void }) {
             <RatingAnalysis rating={evaluation} />
           </div>)}</div></details>)}</div>
         {rankedResults.length > shownCandidates && <Button secondary className="af-btn--clear guest-show-more" onClick={() => setVisibleCandidates(rankedResults.length)}>Ещё {rankedResults.length - shownCandidates} {plural(rankedResults.length - shownCandidates, ["кандидат", "кандидата", "кандидатов"])}<ChevronRight size={18} aria-hidden="true" /></Button>}
-        {report.errors.map((item, i) => <p className="af-alert af-alert--warning" key={i}>{item.message}</p>)}
+        {report.errors.map((item, i) => <p className="af-alert af-alert--warning" key={i}>{item.code === "PROCESSING_TIMEOUT"
+          ? `Для одного резюме истёк лимит времени оценки. Готовые оценки сохранены.${!complete(report.status) ? " Обработка остальных резюме продолжается." : ""}`
+          : item.message}</p>)}
         {complete(report.status) && report.status !== "completed" && <p>Сохранённая часть отчёта доступна для скачивания. Для новой обработки отправьте файлы заново.</p>}
         <div className="guest-actions"><Button secondary onClick={() => { attempt.current = undefined; setTaskId(""); setReport(undefined); setFiles([]); localStorage.removeItem("hr_guest_task"); }}>Новая отправка</Button>
           <Button secondary onClick={async () => { try { await sessionApi(`/guest/tasks/${report.task_id}`, { method: "DELETE" }); localStorage.removeItem("hr_guest_task"); setTaskId(""); setReport(undefined); setFiles([]); } catch (e) { setError((e as Error).message); } }}>Удалить данные</Button>
