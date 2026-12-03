@@ -8,7 +8,7 @@
 }
 .guest-page--report .guest-header, .guest-page--report .guest-main { max-width: 1640px; margin-inline: auto; }
 .guest-page--report .guest-header { display: grid; grid-template-columns: 132px minmax(0, 1fr) auto; align-items: center; gap: 24px; margin-bottom: 14px; }
-.guest-page--report .guest-header > img { width: 132px; height: 40px; object-fit: contain; }
+.guest-page--report .guest-brand img { width: 132px; height: 40px; object-fit: contain; }
 .guest-page--report .guest-report-title { min-width: 0; border-left: 1px solid var(--report-border); padding-left: 24px; }
 .guest-page--report .guest-report-eyebrow { display: block; margin-bottom: 4px; color: var(--report-blue); font-size: 12px; font-weight: 500; }
 .guest-page--report .guest-report-title h1 { margin: 0; color: var(--report-text); font-size: 26px; font-weight: 700; line-height: 1.25; }
@@ -157,7 +157,7 @@
   .report-insight { padding: 12px; }.report-insight h3 { font-size: 12px; gap: 6px; }.report-insight h3 svg { width: 18px; height: 18px; }
 }
 @media (max-width: 1120px) {
-  .guest-page--report { padding: 20px; }.guest-page--report .guest-header { grid-template-columns: 120px minmax(0, 1fr); gap: 16px; }.guest-page--report .guest-header > img { width: 120px; }.guest-page--report .guest-export { grid-column: 1 / -1; }.guest-page--report .guest-export-controls { justify-content: flex-start; }
+  .guest-page--report { padding: 20px; }.guest-page--report .guest-header { grid-template-columns: 120px minmax(0, 1fr); gap: 16px; }.guest-page--report .guest-brand img { width: 120px; }.guest-page--report .guest-export { grid-column: 1 / -1; }.guest-page--report .guest-export-controls { justify-content: flex-start; }
   .report-dashboard { grid-template-columns: 250px minmax(0, 1fr); }.report-detail-top { grid-template-columns: minmax(0, 1fr); }.report-profile { padding: 16px; }.report-profile-heading { align-items: center; }.report-profile-contacts { padding-top: 12px; }.report-profile-facts { grid-template-columns: 1fr 1fr; gap: 8px 20px; }.report-insights { gap: 8px; }
   .report-table th, .report-table td { padding-inline: 8px; }.report-tabs { flex-wrap: wrap; }.report-tabs > .af-btn { flex-basis: 28%; }
 }

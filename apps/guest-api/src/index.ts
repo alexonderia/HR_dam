@@ -1,9 +1,9 @@
-import { ObjectStore, GuestTaskStore, ProcessingBroker, ProcessingEngine } from "@hr/processing";
+import { LocalStore, GuestTaskStore, ProcessingBroker, ProcessingEngine } from "@hr/processing";
 import { keyFromEnv, cookieSettings } from "@hr/security";
 import { GuestService } from "./service.js";
 import { createGuestApp } from "./app.js";
 
-const objects = new ObjectStore("guest-temporary", "GUEST_S3"), store = new GuestTaskStore(objects);
+const objects = new LocalStore(), store = new GuestTaskStore(objects);
 let engine: ProcessingEngine;
 const broker = new ProcessingBroker(process.env.PROCESSING_AMQP_URL || "", "guest", (task, id) => engine.token(task.jobs.find(j => j.job_id === id)!));
 engine = new ProcessingEngine("guest", store, objects, broker, { privateKey: keyFromEnv("GUEST_JOB_PRIVATE_KEY"), publicKey: keyFromEnv("GUEST_JOB_PUBLIC_KEY") });

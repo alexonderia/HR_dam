@@ -19,7 +19,7 @@ export interface Job extends ProcessingCommand {
 export interface Task {
   timing_version?: 2;
   id: string; mode: ProcessingMode; owner: string; name: string; created_at: string; expires_at: string;
-  deadline: string; finished_at?: string; deleted_at?: string; upload_deadline: string;
+  deadline: string; finished_at?: string; deleted_at?: string; received_at?: string; upload_deadline: string;
   status: "uploading" | "queued" | "processing" | "completed" | "partially_completed" | "failed";
   files: StoredFile[]; source_ids: string[]; jobs: Job[]; requirements: ProcessingTarget[];
  accepted_event_id: string;

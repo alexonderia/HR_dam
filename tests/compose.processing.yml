@@ -5,14 +5,11 @@ services:
     ports: !override
     - 127.0.0.1:13000:8080
   guest-api:
+    container_name: !reset null
     image: hr-dam-processing-qa-guest-api:local
     environment:
       APP_ORIGIN: http://localhost:13000
   rabbitmq:
-    container_name: !reset null
-  seaweedfs:
-    container_name: !reset null
-  s3-init:
     container_name: !reset null
   clamav:
     container_name: !reset null
@@ -35,21 +32,17 @@ services:
     profiles:
     - test
     image: hr-dam-processing-qa-guest-api:local
-    user: root
     entrypoint:
     - node
     - /tests/processing.integration.mjs
     environment:
       TZ: Europe/Moscow
+      GUEST_DATA_DIR: /var/lib/hr-dam/guest
       PORT: 3002
       APP_ORIGIN: http://localhost:13000
       CLAMAV_HOST: clamav
       PROCESSING_AMQP_URL: amqp://hr_guest:${GUEST_AMQP_PASSWORD:?Run npm run prepare:environment}@rabbitmq:5672/hr-guest
       PROCESSING_MANAGEMENT_URL: http://rabbitmq:15672
-      GUEST_S3_ENDPOINT: http://seaweedfs:8333
-      GUEST_S3_REGION: ${S3_REGION:-us-east-1}
-      GUEST_S3_ACCESS_KEY: ${GUEST_S3_ACCESS_KEY:?Run npm run prepare:environment}
-      GUEST_S3_SECRET_KEY: ${GUEST_S3_SECRET_KEY:?Run npm run prepare:environment}
       GUEST_JOB_PRIVATE_KEY_FILE: /run/secrets/guest-job-private
       GUEST_JOB_PUBLIC_KEY_FILE: /run/secrets/guest-job-public
       GUEST_COOKIE_PRIVATE_KEY_FILE: /run/secrets/guest-cookie-private
@@ -59,7 +52,7 @@ services:
       EVALUATE_AMQP_PASSWORD: ${EVALUATE_AMQP_PASSWORD}
     volumes:
     - ./tests:/tests:ro
-    - qa_processing_state:/qa
+    - guest_data:/var/lib/hr-dam/guest
     secrets:
     - guest-job-private
     - guest-job-public
@@ -69,6 +62,3 @@ services:
     - frontend-guest
     - guest-jobs
     - processor-broker
-    - guest-store
-volumes:
-  qa_processing_state: {}

@@ -2,8 +2,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
-import { readFile, writeFile } from "node:fs/promises";
-import { GuestTaskStore, newTask, ObjectStore, ProcessingBroker } from "/app/packages/processing/dist/index.js";
+import { GuestTaskStore, newTask, LocalStore, ProcessingBroker } from "/app/packages/processing/dist/index.js";
 const require = createRequire("/app/packages/processing/package.json");
 const amqp = require("amqplib");
 const base = "http://frontend:8080", origin = "http://localhost:13000";
@@ -74,8 +73,8 @@ async function completeEvaluation(peer, taskId, mode, result = evaluated) {
   return {cmd,input};
 }
 async function guest() {
-  const objects = new ObjectStore("guest-temporary","GUEST_S3");
-  await objects.verifyAtomicWrites(); console.log("PASS live SeaweedFS conditional create and CAS (5 rounds x 8 writers)");
+  const objects = new LocalStore();
+  await objects.verifyAtomicWrites(); console.log("PASS local JSON conditional create and CAS (5 rounds x 8 writers)");
   await assert.rejects(amqp.connect(`amqp://hr_guest:${process.env.GUEST_AMQP_PASSWORD}@rabbitmq:5672/hr-authorized`));
   const forbiddenConnection=await amqp.connect(`amqp://hr_evaluate:${process.env.EVALUATE_AMQP_PASSWORD}@rabbitmq:5672/hr-guest`);
   forbiddenConnection.on("error",()=>{});
@@ -108,11 +107,9 @@ async function guest() {
   assert.equal((await submit()).task_id,accepted.task_id);
   assert.equal((await browser.request(`/api/guest/tasks/${accepted.task_id}/download`)).results[0].evaluations[0].score,80);
   const stranger=new Browser();await stranger.request(`/api/guest/tasks/${accepted.task_id}`,{},404);
-  await assert.rejects(objects.json("unused").then(async()=>{
-    const {GetObjectCommand}=require("@aws-sdk/client-s3");
-    await objects.client.send(new GetObjectCommand({Bucket:"resumes",Key:"anything"}));
-  }),e=>e.$metadata?.httpStatusCode===403);
-  console.log("PASS upload, antivirus transport, job-token permissions, evaluation, first-result retention, idempotency, ownership and bucket isolation");
+  assert.equal(Date.parse(report.expires_at)-Date.parse(report.finished_at),172800000);
+  await stranger.request(`/api/guest/tasks/${accepted.task_id}/received`,{method:"POST"},404);
+  console.log("PASS upload, antivirus transport, job-token permissions, evaluation, 48h retention, idempotency and ownership");
   const broker=new ProcessingBroker(`amqp://hr_guest:${process.env.GUEST_AMQP_PASSWORD}@rabbitmq:5672/hr-guest`,"guest",()=>"synthetic-invalid-token");
   await assert.rejects(broker.publish({kind:"command",body:{...cmd.body,operation:"unroutable"}}, {jobs:[]}));
   console.log("PASS publisher confirms with mandatory rejects unroutable messages");
@@ -160,7 +157,8 @@ async function guest() {
   }
   await until(()=>browser.request(`/api/guest/tasks/${retryTask.task_id}`),r=>r.status==="failed",30000);
   console.log("PASS RabbitMQ 4.3 native backoff, basic.reject delivery-count, delivery-limit and DLQ accounting");
-  await browser.request(`/api/guest/tasks/${accepted.task_id}`,{method:"DELETE"},202);
+  await browser.request(`/api/guest/tasks/${accepted.task_id}/received`,{method:"POST"},202);
+  await browser.request(`/api/guest/tasks/${accepted.task_id}/received`,{method:"POST"},202);
   await browser.request(`/api/guest/tasks/${accepted.task_id}`,{},410);
   await internal("guest",cmd,"result",{method:"POST",body:JSON.stringify(evaluated(input.requirements.targets))},410);
   await browser.request(`/api/guest/tasks/${pdfTask.task_id}`,{method:"DELETE"},202);
@@ -170,7 +168,7 @@ async function guest() {
   process.exit(0);
 }
 async function cleanupCheck() {
-  const objects=new ObjectStore("guest-temporary","GUEST_S3");
+  const objects=new LocalStore();
   const store = new GuestTaskStore(objects);
   const upload = newTask("guest", "synthetic-cleanup", "Expired synthetic upload", []);
   upload.upload_deadline = new Date(Date.now() - 1000).toISOString();

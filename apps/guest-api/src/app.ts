@@ -3,11 +3,12 @@ import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import { cookie, cookieValue, checkOrigin, signToken, verifyToken, AccessError } from "@hr/security";
-import { internalRouter, apiErrors, receiveUpload, mutateTask, abortGuestUpload, finish, probeEvaluator } from "@hr/processing";
+import { internalRouter, apiErrors, receiveUpload, mutateTask, abortGuestUpload, finish, probeEvaluator, guestMetadataTtlMs } from "@hr/processing";
 import { randomUUID } from "node:crypto";
 import { GuestService, digest, guestReport } from "./service.js";
 
 export function createGuestApp(service: GuestService, settings: { cookiePrivateKey: string; cookiePublicKey: string; origin: string; secure: boolean; ready: () => boolean }) {
+  const dataLifetimeSeconds = Math.ceil(guestMetadataTtlMs / 1000), sessionLifetimeSeconds = dataLifetimeSeconds + 86400;
   const app = express(); app.disable("x-powered-by"); app.use(helmet());
   app.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
   app.get("/health", (_req, res) => res.status(settings.ready() ? 200 : 503).json({ ok: settings.ready(), atomic_storage: settings.ready() }));
@@ -21,8 +22,8 @@ export function createGuestApp(service: GuestService, settings: { cookiePrivateK
     let claims;
     if (existing) claims = verifyToken(existing, settings.cookiePublicKey, "hr-guest-session+jwt", "hr-guest", "hr-guest-browser");
     const id = claims?.sub || randomUUID();
-    if (!claims || claims.exp - now < 86400) res.setHeader("Set-Cookie", cookie("hr_guest", signToken({ iss: "hr-guest", aud: "hr-guest-browser", sub: id,
-      iat: now, exp: now + 172800 }, settings.cookiePrivateKey, "hr-guest-session+jwt"), 172800, settings.secure));
+    if (!claims || claims.exp - now < dataLifetimeSeconds) res.setHeader("Set-Cookie", cookie("hr_guest", signToken({ iss: "hr-guest", aud: "hr-guest-browser", sub: id,
+      iat: now, exp: now + sessionLifetimeSeconds }, settings.cookiePrivateKey, "hr-guest-session+jwt"), sessionLifetimeSeconds, settings.secure));
     res.locals.owner = digest(id); next();
   });
   app.get("/api/guest/analysis/status", async (_req, res) => res.json(await probeEvaluator()));
@@ -58,5 +59,6 @@ export function createGuestApp(service: GuestService, settings: { cookiePrivateK
     res.json(report);
   });
   app.delete("/api/guest/tasks/:id", async (req, res) => { await service.delete(z.uuid().parse(req.params.id), res.locals.owner); res.status(202).json({ deleted: true }); });
+  app.post("/api/guest/tasks/:id/received", async (req, res) => { await service.acknowledge(z.uuid().parse(req.params.id), res.locals.owner); res.status(202).json({ received: true }); });
   app.use((_req, res) => res.status(404).json({ error: "Маршрут не найден." })); app.use(apiErrors); return app;
 }

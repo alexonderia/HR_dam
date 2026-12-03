@@ -35,5 +35,6 @@ ENV NODE_ENV=production HR_SERVICE=${SERVICE}
 WORKDIR /app
 COPY --from=dependencies --chown=node:node /app ./
 COPY --from=artifacts --chown=node:node /runtime ./
+RUN mkdir -p /var/lib/hr-dam/guest && chown node:node /var/lib/hr-dam/guest
 USER node
 CMD ["sh", "-c", "exec node apps/$HR_SERVICE/dist/index.js"]

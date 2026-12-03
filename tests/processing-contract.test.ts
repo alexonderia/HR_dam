@@ -195,7 +195,7 @@ test("deletion fences concurrent result writes and expiry uses the original dead
   await assert.rejects(r.engine.result(auth.claims, evaluation(r.task)), (e: unknown) => e instanceof AccessError && e.status === 410);
   const t = newTask("guest", "owner", "test", [], Date.now() - 3600000); t.status = "queued";
   t.deadline = new Date(Date.now() - 1800000).toISOString(); expireWork(t);
-  assert.equal(t.finished_at, t.deadline); assert.equal(Date.parse(t.expires_at), Date.parse(t.deadline) + 7200000);
+  assert.equal(t.finished_at, t.deadline); assert.equal(Date.parse(t.expires_at), Date.parse(t.deadline) + 172800000);
 });
 test("a sibling retry deadline does not discard a valid result from the earlier job", async () => {
   const r = await setup(), job = r.task.jobs[0];
@@ -338,11 +338,12 @@ test("all 15 queued resumes complete even when their combined runtime exceeds 30
  assert.equal(done.status,'completed');assert.equal(done.jobs.filter(j=>j.applied).length,15);
 });
 
-test("queue waiting remains bounded and never extends a guest's absolute lifetime",()=>{
+test("queue waiting remains bounded while an expired task's report gets its own 48 hours",()=>{
  const now=Date.now(),task=newTask('guest','test','bounded',[],now);
  task.status='queued';task.files=[{file_id:randomUUID(),file_name:'test.txt',mime_type:'text/plain',size_bytes:1,sha256:'a'.repeat(64),key:'test'}];task.source_ids=[task.files[0].file_id];
  expireWork(task,now+25*3600000);
- assert.equal(task.status,'failed');assert.ok(Date.parse(task.expires_at)<=now+24*3600000);
+ assert.equal(task.status,'failed');assert.equal(task.finished_at,task.deadline);
+ assert.equal(Date.parse(task.expires_at),Date.parse(task.deadline)+48*3600000);
 });
 
 test("a durable result survives execution expiry while its publication is retried",async t=>{

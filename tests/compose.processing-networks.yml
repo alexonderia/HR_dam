@@ -3,10 +3,6 @@ networks:
     ipam:
       config:
       - subnet: ${PROCESSING_QA_SUBNET_PREFIX:-10.254.241}.0/28
-  guest-store:
-    ipam:
-      config:
-      - subnet: ${PROCESSING_QA_SUBNET_PREFIX:-10.254.241}.64/28
   guest-broker:
     ipam:
       config:

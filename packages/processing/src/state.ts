@@ -14,7 +14,8 @@ function boundedLifetime(name: string, fallback: number, ceiling: number) {
   return value;
 }
 export const guestAbsoluteTtlMs = boundedLifetime("GUEST_ABSOLUTE_TTL_MS", 86400000, 86400000);
-export const guestResultTtlMs = boundedLifetime("GUEST_RESULT_TTL_MS", 7200000, 7200000);
+export const guestResultTtlMs = boundedLifetime("GUEST_RESULT_TTL_MS", 172800000, 172800000);
+export const guestMetadataTtlMs = guestAbsoluteTtlMs + guestResultTtlMs;
 export const queueTimeoutMs = boundedLifetime("PROCESSING_QUEUE_TIMEOUT_MS", 86400000, 86400000);
 export function processingTimeoutMs() { return boundedLifetime("PROCESSING_TIMEOUT_MS", 1800000, 86400000); }
 export function activeWorkMs(job: Job, now = Date.now()): number {
@@ -57,7 +58,7 @@ export function finish(task: Task, at: number) {
   const errors = task.jobs.some(j => j.result?.status === "failed" || (j.result?.status === "completed" && "errors" in j.result && j.result.errors.length));
   task.status = successful ? errors ? "partially_completed" : "completed" : "failed";
   task.finished_at = new Date(at).toISOString();
-  task.expires_at = new Date(Math.min(at + guestResultTtlMs, Date.parse(task.created_at) + guestAbsoluteTtlMs)).toISOString();
+  task.expires_at = new Date(at + guestResultTtlMs).toISOString();
 }
 export function expireWork(task: Task, now = Date.now()) {
   if (task.deleted_at) return;

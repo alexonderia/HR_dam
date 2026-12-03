@@ -11,10 +11,6 @@ services:
     container_name: hr-dam-processors-qa-rabbitmq
   rabbitmq-init:
     container_name: hr-dam-processors-qa-rabbitmq-init
-  seaweedfs:
-    container_name: hr-dam-processors-qa-seaweedfs
-  s3-init:
-    container_name: hr-dam-processors-qa-s3-init
   clamav:
     container_name: hr-dam-processors-qa-clamav
   resume-parser:
@@ -52,10 +48,6 @@ networks:
     ipam:
       config:
       - subnet: ${PROCESSOR_QA_SUBNET_PREFIX:-10.254.240}.0/28
-  guest-store:
-    ipam:
-      config:
-      - subnet: ${PROCESSOR_QA_SUBNET_PREFIX:-10.254.240}.64/28
   guest-broker:
     ipam:
       config:

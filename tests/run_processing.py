@@ -11,7 +11,7 @@ ENV = {**os.environ, "COMPOSE_PROFILES": ""}
 def run(*args):
     subprocess.run(PREFIX + list(args), cwd=ROOT, env=ENV, check=True)
 def main():
-    run("build", "frontend", "guest-api", "seaweedfs")
+    run("build", "frontend", "guest-api")
     try:
         run("up", "-d", "--wait", "frontend", "guest-api", "clamav")
         run("run", "--rm", "--no-deps", "test-runner", "guest")

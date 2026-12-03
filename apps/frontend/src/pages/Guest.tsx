@@ -1,11 +1,14 @@
 import {requirementListV5 as requirementList} from "@hr/contracts";
 import { RequirementPreview } from "../components/RequirementPreview";
-import { useEffect, useId, useRef, useState } from "react";
+import { DataStorageNotice } from "../components/DataStorageNotice";
+import { SavedReports } from "../components/SavedReports";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Download, FileText, LoaderCircle, Paperclip, X } from "lucide-react";
 import { type AnalysisStatus } from "@hr/contracts";
 import { Button, ErrorMessage, Framework, FrameworkSelect, InfoHint, RequiredMark } from "../components/ui";
 import { ReportDashboard, ReportDocument } from "../components/ReportDashboard";
-import { sessionApi } from "../lib/session-api";
+import { ApiError, sessionApi } from "../lib/session-api";
+import { deleteGuestReport, markGuestReportReceived, savedGuestReport, savedGuestReports, saveGuestReport, type SavedReport } from "../lib/guest-cache";
 import { startPolling } from "../lib/polling";
 import { downloadReport } from "../lib/report-download";
 import { reportFormats, type GuestReport as Report, type ReportFormat } from "../lib/report-export";
@@ -36,6 +39,7 @@ export function Guest() {
   const [analysis, setAnalysis] = useState<AnalysisStatus>();
   const [report, setReport] = useState<Report>(), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [history, setHistory] = useState<SavedReport[]>([]);
   const [reportFormat, setReportFormat] = useState<ReportFormat>("html");
   const [modelId, setModelId] = useState("server-default");
   const [stage, setStage] = useState(""), [files, setFiles] = useState<File[]>([]);
@@ -44,12 +48,34 @@ export function Guest() {
   const mounted = useRef(true), attempt = useRef<{ fingerprint: string; key: string } | undefined>(undefined);
   const fileInput = useRef<HTMLInputElement>(null), attachmentsId = useId();
   const reportElement = useRef<HTMLElement>(null);
+  const refreshHistory = useCallback(async () => { const reports = await savedGuestReports(); if (mounted.current) setHistory(reports); return reports; }, []);
+  const acknowledge = useCallback(async (entry: SavedReport) => {
+    if (!entry.server_pending) return;
+    try {
+      await sessionApi(`/guest/tasks/${entry.task_id}/received`, { method: "POST" });
+    } catch (error) {
+      // An expired/deleted server copy needs no further acknowledgement.
+      if (!(error instanceof ApiError) || ![404, 410].includes(error.status)) return;
+    }
+    await markGuestReportReceived(entry.task_id);
+  }, []);
   const statusTone = report?.status === "completed" ? "success" : report?.status === "failed" ? "danger" : report?.status === "partially_completed" ? "warning" : "active";
+  const showHistory = !report && !taskId && history.length > 0;
+  const returnToForm = () => {
+    if (busy || downloading) return;
+    if (report || taskId) {
+      attempt.current = undefined;
+      localStorage.removeItem("hr_guest_task");
+      setTaskId(""); setReport(undefined); setFiles([]); setStage(""); setError("");
+    }
+    window.scrollTo({ top: 0, behavior: "auto" });
+  };
   const saveReport = async () => {
     if (!report) return;
     setDownloading(true); setError("");
     try {
-      const current = await sessionApi<Report>(`/guest/tasks/${report.task_id}/report`);
+      if (Date.now() >= Date.parse(report.expires_at)) throw new Error("Срок доступа к данным завершён.");
+      const current = complete(report.status) ? report : await sessionApi<Report>(`/guest/tasks/${report.task_id}/report`);
       setReport(current);
       // Let React render the refreshed report before capturing HTML or printing.
       await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
@@ -58,6 +84,23 @@ export function Guest() {
     finally { setDownloading(false); }
   };
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    const refresh = () => { void refreshHistory().then(reports => Promise.all(reports.map(acknowledge))).catch(() => {}); };
+    refresh();
+    const timer = setInterval(refresh, 30000);
+    window.addEventListener("online", refresh);
+    window.addEventListener("focus", refresh);
+    return () => { clearInterval(timer); window.removeEventListener("online", refresh); window.removeEventListener("focus", refresh); };
+  }, [refreshHistory, acknowledge]);
+  useEffect(() => {
+    if (!report || !complete(report.status)) return;
+    const timer = setTimeout(() => {
+      void deleteGuestReport(report.task_id).then(refreshHistory).catch(() => {});
+      if (localStorage.getItem("hr_guest_task") === report.task_id) localStorage.removeItem("hr_guest_task");
+      setReport(undefined); setTaskId(""); setError("Срок доступа к данным завершён.");
+    }, Math.max(0, Date.parse(report.expires_at) - Date.now()));
+    return () => clearTimeout(timer);
+  }, [report, refreshHistory]);
   useEffect(() => {
     return startPolling(async signal => {
       const status = await sessionApi<AnalysisStatus>("/guest/analysis/status", { signal });
@@ -68,15 +111,31 @@ export function Guest() {
   }, []);
   useEffect(() => {
     if (!taskId) return;
-    const stop = startPolling(async signal => {
-      const data = await sessionApi<Report>(`/guest/tasks/${taskId}`, { signal });
-      if (signal.aborted) return;
-      setReport(data); setError("");
-      if (complete(data.status)) stop();
-    }, { intervalMs: 2500, enabled: () => !document.hidden,
-      onError: e => setError((e as Error).message) });
-    return stop;
-  }, [taskId]);
+    let cancelled = false, stop: (() => void) | undefined;
+    void (async () => {
+      const cached = await savedGuestReport(taskId).catch(() => undefined);
+      if (cancelled) return;
+      if (cached) { setReport(cached.report); setError(""); void acknowledge(cached).catch(() => {}); return; }
+      stop = startPolling(async signal => {
+        const data = await sessionApi<Report>(`/guest/tasks/${taskId}`, { signal });
+        if (signal.aborted) return;
+        setReport(data); setError("");
+        if (complete(data.status)) {
+          stop?.();
+          try {
+            await saveGuestReport(data);
+            await refreshHistory();
+            // A server copy is released only after the IndexedDB commit.
+            void acknowledge({ task_id: data.task_id, report: data, server_pending: true }).catch(() => {});
+          } catch {
+            if (!cancelled) setError("Не удалось сохранить отчёт в браузере. Скачайте его до указанного срока; серверная копия пока сохранена.");
+          }
+        }
+      }, { intervalMs: 2500, enabled: () => !document.hidden,
+        onError: e => { if (!cancelled) setError((e as Error).message); } });
+    })();
+    return () => { cancelled = true; stop?.(); };
+  }, [taskId, acknowledge, refreshHistory]);
   const submit = async () => {
     setError("");
     let criteria: ReturnType<typeof parseGuestCriteria>;
@@ -103,12 +162,17 @@ export function Guest() {
       setStage("Загрузка файлов…");
       const form = new FormData(); form.append("criteria", JSON.stringify(criteria)); for (const file of files) form.append("files", file);
       const result = await sessionApi<Report>("/guest/tasks", { method: "POST", headers: { "Idempotency-Key": attempt.current!.key, "X-Submission-Digest": fingerprint, "X-Upload-Permit": ticket.id }, body: form });
-      if (mounted.current) { localStorage.setItem("hr_guest_task", result.task_id); setReport(result); setTaskId(result.task_id); setStage(""); }
+      if (mounted.current) { localStorage.setItem("hr_guest_task", result.task_id); setReport(result); setTaskId(result.task_id); setFiles([]); setStage(""); }
     } catch (e) { if (mounted.current) setError((e as Error).message); }
     finally { if (mounted.current) { setBusy(false); setStage(""); } }
   };
   return <Framework className="guest-app"><div className={`guest-page ${report ? "guest-page--report" : ""}`}>
-    <header className="guest-header"><img src="/assets/brand/brand-54ddb68464f478e321f2.webp" alt="Алабуга" />
+    <div className={`guest-workspace ${showHistory ? "guest-workspace--with-history" : ""}`}><div className="guest-primary">
+    <header className={`guest-header ${!report ? "guest-header--form" : ""}`}><a className="guest-brand" href="/" aria-label="Алабуга — вернуться к форме" title="Вернуться к форме"
+      aria-disabled={busy || downloading || undefined} onClick={event => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault(); returnToForm();
+      }}><img src="/assets/brand/brand-54ddb68464f478e321f2.webp" alt="Алабуга" /></a>
       {report ? <><div className="guest-report-title"><span className="guest-report-eyebrow">Подбор кандидатов / Результаты анализа</span><h1 className="af-heading">Оценка кандидатов</h1><p>{report.selection_name && <strong className="guest-selection-name">{report.selection_name} · </strong>}Отчёт доступен до {new Date(report.expires_at).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" })} МСК</p></div>
         <div className="guest-export"><div className="guest-export-controls">
           <label className="sr-only" htmlFor={`${attachmentsId}-format`}>Формат отчёта</label>
@@ -117,10 +181,11 @@ export function Guest() {
           </FrameworkSelect>
           <Button className="guest-download" disabled={downloading} aria-busy={downloading} onClick={() => void saveReport()}><Download size={20} aria-hidden="true" />{downloading ? "Подготовка…" : "Скачать отчёт"}</Button>
         </div></div></>
-        : null}
+        : <div className="guest-form-title"><h1 className="af-heading">Оценка резюме</h1>
+          <p>Задайте критерии и загрузите резюме. Отчёт будет доступен в течение двух суток после завершения обработки.</p></div>}
     </header>
-    <main className="guest-main">{!report && <div className="guest-intro"><h1 className="af-heading">Оценка резюме</h1>
-      <p className="af-body">Задайте критерии и загрузите резюме. Отчёт будет доступен до двух часов после обработки, но не более суток с отправки.</p></div>}
+    <main className="guest-main">
+      <DataStorageNotice />
       {!report && !taskId && <form className="af-card af-card--outer guest-form" onSubmit={e => { e.preventDefault(); void submit(); }}>
         <div className="guest-form-heading">
         <section className="guest-model af-field" aria-labelledby={`${attachmentsId}-model-label`}>
@@ -183,11 +248,25 @@ export function Guest() {
           ? `Для одного резюме истёк лимит времени оценки. Готовые оценки сохранены.${!complete(report.status) ? " Обработка остальных резюме продолжается." : ""}`
           : item.message}</p>)}
         {complete(report.status) && report.status !== "completed" && <p>Сохранённая часть отчёта доступна для скачивания. Для новой обработки отправьте файлы заново.</p>}
-        <div className="guest-actions"><Button secondary onClick={() => { attempt.current = undefined; setTaskId(""); setReport(undefined); setFiles([]); localStorage.removeItem("hr_guest_task"); }}>Новая отправка</Button>
-          <Button secondary onClick={async () => { try { await sessionApi(`/guest/tasks/${report.task_id}`, { method: "DELETE" }); localStorage.removeItem("hr_guest_task"); setTaskId(""); setReport(undefined); setFiles([]); } catch (e) { setError((e as Error).message); } }}>Удалить данные</Button>
+        <div className="guest-actions"><Button secondary disabled={busy || downloading} onClick={returnToForm}>Новая отправка</Button>
+          <Button secondary onClick={async () => { try {
+            const cached = await savedGuestReport(report.task_id).catch(() => undefined);
+            if (!cached || cached.server_pending) {
+              try { await sessionApi(`/guest/tasks/${report.task_id}`, { method: "DELETE" }); }
+              catch (e) { if (!(e instanceof ApiError) || ![404, 410].includes(e.status)) throw e; }
+            }
+            await deleteGuestReport(report.task_id); await refreshHistory();
+            localStorage.removeItem("hr_guest_task"); setTaskId(""); setReport(undefined); setFiles([]); setError("");
+          } catch (e) { setError((e as Error).message); } }}>Удалить данные</Button>
 </div>
       </section>}
-      {!report && taskId && <Button secondary onClick={() => { setTaskId(""); localStorage.removeItem("hr_guest_task"); setError(""); }}>Новая отправка</Button>}
+      {!report && taskId && <Button secondary disabled={busy || downloading} onClick={returnToForm}>Новая отправка</Button>}
     </main>
+    </div>
+    {showHistory && <SavedReports reports={history} disabled={busy} onSelect={entry => {
+        localStorage.setItem("hr_guest_task", entry.task_id); setTaskId(entry.task_id); setReport(entry.report); setError("");
+        window.scrollTo({ top: 0, behavior: "auto" });
+      }} />}
+    </div>
   </div></Framework>;
 }

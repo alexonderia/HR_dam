@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { AccessError } from "@hr/security";
-import type { ObjectStore } from "@hr/processing";
+import type { LocalStore } from "@hr/processing";
 
 interface Ticket { id: string; owner: string; files: number; bytes: number; created_at: number; expires_at: number; admitted_at?: number; task_id?: string; upload_id?: string }
 interface Admission { revision: number; tickets: Ticket[] }
 export class AdmissionQueue {
-  constructor(readonly objects: ObjectStore, readonly capacity = Number(process.env.GUEST_UPLOAD_CONCURRENCY || 3)) {}
+  constructor(readonly objects: LocalStore, readonly capacity = Number(process.env.GUEST_UPLOAD_CONCURRENCY || 3)) {}
   async change<T>(fn: (queue: Admission, now: number) => T) {
     for (let i = 0; i < 30; i++) {
       const old = await this.objects.json<Admission>("admission/state.json");

@@ -13,17 +13,16 @@
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "3.1152.0",
+    "@cantoo/pdf-lib": "^2.11.1",
     "@hr/contracts": "1.0.0",
+    "@hr/documents": "1.0.0",
     "@hr/security": "1.0.0",
     "amqplib": "^2.2.0",
     "express": "^5.3.0",
-    "multer": "^2.4.0",
-    "zod": "^4.6.7",
-    "@hr/documents": "1.0.0",
-    "file-type": "^22.1.1",
     "fflate": "^0.8.3",
-    "@cantoo/pdf-lib": "^2.11.1"
+    "file-type": "^22.1.1",
+    "multer": "^2.4.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/amqplib": "^0.10.8",

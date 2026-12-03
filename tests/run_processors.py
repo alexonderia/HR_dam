@@ -7,7 +7,7 @@ PREFIX = ["docker", "compose", "-p", "hr-dam-processors-qa", "--profile", "proce
 def run(*args):
     subprocess.run(PREFIX + list(args), cwd=ROOT, check=True)
 def main():
-    run("build", "frontend", "guest-api", "seaweedfs", "resume-parser", "resume-evaluator")
+    run("build", "frontend", "guest-api", "resume-parser", "resume-evaluator")
     try:
         run("up", "-d", "--wait", "frontend", "guest-api", "clamav", "model-stub", "resume-parser", "resume-evaluator")
         run("run", "--rm", "--no-deps", "processor-tests", "guest")

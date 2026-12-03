@@ -1,4 +1,4 @@
-# Guest form and processing services. Existing retired volumes are preserved.
+# Guest form and processing services. Temporary data lives in a local volume.
 services:
   frontend:
     environment:
@@ -15,14 +15,12 @@ services:
     - edge
     - frontend-guest
   guest-api:
+    container_name: hr_dam-guest-api
     environment:
       TZ: Europe/Moscow
       APP_ORIGIN: ${APP_ORIGIN:-http://localhost:3000}
       PORT: 3002
-      GUEST_S3_ENDPOINT: http://seaweedfs:8333
-      GUEST_S3_REGION: ${S3_REGION:-us-east-1}
-      GUEST_S3_ACCESS_KEY: ${GUEST_S3_ACCESS_KEY:?Run npm run prepare:environment}
-      GUEST_S3_SECRET_KEY: ${GUEST_S3_SECRET_KEY:?Run npm run prepare:environment}
+      GUEST_DATA_DIR: /var/lib/hr-dam/guest
       PROCESSING_AMQP_URL: amqp://hr_guest:${GUEST_AMQP_PASSWORD:?Run npm run prepare:environment}@rabbitmq:5672/hr-guest
       CLAMAV_HOST: clamav
       GUEST_JOB_PRIVATE_KEY_FILE: /run/secrets/guest-job-private
@@ -34,7 +32,7 @@ services:
       UPLOAD_TIMEOUT_MS: ${UPLOAD_TIMEOUT_MS:-600000}
       GUEST_UPLOAD_CONCURRENCY: ${GUEST_UPLOAD_CONCURRENCY:-3}
       GUEST_ABSOLUTE_TTL_MS: ${GUEST_ABSOLUTE_TTL_MS:-86400000}
-      GUEST_RESULT_TTL_MS: ${GUEST_RESULT_TTL_MS:-7200000}
+      GUEST_RESULT_TTL_MS: ${GUEST_RESULT_TTL_MS:-172800000}
       EVALUATOR_READY_URL: http://resume-evaluator:8002/ready
     restart: unless-stopped
     tmpfs: &id001
@@ -45,11 +43,12 @@ services:
       dockerfile: infra/node/Dockerfile
       args:
         SERVICE: guest-api
+    volumes:
+    - guest_data:/var/lib/hr-dam/guest
     expose:
     - '3002'
     networks:
     - frontend-guest
-    - guest-store
     - guest-broker
     - guest-jobs
     - guest-antivirus
@@ -69,8 +68,6 @@ services:
       - -e
       - fetch('http://127.0.0.1:3002/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))
     depends_on:
-      s3-init:
-        condition: service_completed_successfully
       rabbitmq-init:
         condition: service_completed_successfully
   rabbitmq:
@@ -169,72 +166,6 @@ services:
     build:
       context: .
       dockerfile: apps/resume-evaluator/Dockerfile
-  seaweedfs:
-    environment:
-      TZ: Europe/Moscow
-    restart: unless-stopped
-    container_name: hr_dam-seaweedfs
-    image: hr-dam-seaweedfs:local
-    build:
-      context: .
-      dockerfile: infra/seaweedfs/Dockerfile
-    command:
-    - server
-    - -dir=/data
-    - -master.dir=/data
-    - -ip=seaweedfs
-    - -ip.bind=0.0.0.0
-    - -master.volumeSizeLimitMB=1024
-    - -volume.max=32
-    - -filer
-    - -s3
-    - -s3.port=8333
-    - -s3.iam=false
-    - -s3.port.iceberg=0
-    - -s3.allowDeleteBucketNotEmpty=false
-    - -s3.config=/run/secrets/seaweed-s3
-    volumes:
-    - seaweedfs_data:/data
-    - ./infra/seaweedfs/filer.toml:/etc/seaweedfs/filer.toml:ro
-    networks:
-    - guest-store
-    healthcheck:
-      interval: 5s
-      timeout: 5s
-      retries: 30
-      start_period: 15s
-      test:
-      - CMD-SHELL
-      - wget -q -O /dev/null http://127.0.0.1:9333/cluster/status && wget -q -O /dev/null
-        http://127.0.0.1:8888/ && wget -S -O /dev/null http://127.0.0.1:8333/ 2>&1
-        | grep -q 'HTTP/1.1 403'
-    secrets:
-    - seaweed-s3
-  s3-init:
-    environment:
-      TZ: Europe/Moscow
-      AWS_ACCESS_KEY_ID: ${S3_INIT_ACCESS_KEY:?Run npm run prepare:environment}
-      AWS_SECRET_ACCESS_KEY: ${S3_INIT_SECRET_KEY:?Run npm run prepare:environment}
-      AWS_DEFAULT_REGION: ${S3_REGION:-us-east-1}
-      AWS_EC2_METADATA_DISABLED: 'true'
-      AWS_PAGER: ''
-      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
-      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-      S3_ENDPOINT: ${S3_INTERNAL_ENDPOINT:-http://seaweedfs:8333}
-      S3_BUCKET: guest-temporary
-    restart: 'no'
-    container_name: hr_dam-s3-init
-    image: amazon/aws-cli:2.27.49
-    entrypoint:
-    - /bin/sh
-    - /init/bucket.sh
-    volumes:
-    - ./infra/s3/bucket.sh:/init/bucket.sh:ro
-    networks:
-    - guest-store
-    depends_on:
-      seaweedfs:
-        condition: service_healthy
   clamav:
     environment:
       TZ: Europe/Moscow
@@ -317,8 +248,6 @@ services:
 networks:
   frontend-guest:
     internal: true
-  guest-store:
-    internal: true
   guest-broker:
     internal: true
   processor-broker:
@@ -331,7 +260,7 @@ networks:
 volumes:
   rabbitmq_data: {}
   clamav_data: {}
-  seaweedfs_data: {}
+  guest_data: {}
   ollama_data: {}
 secrets:
   guest-job-private:
@@ -342,5 +271,3 @@ secrets:
     file: .secrets/guest-cookie-private.pem
   guest-cookie-public:
     file: .secrets/guest-cookie-public.pem
-  seaweed-s3:
-    file: .secrets/seaweed-s3.json

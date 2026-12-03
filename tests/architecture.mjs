@@ -39,8 +39,10 @@ assert.ok(!existsSync('legacy/transport/package.json'), 'retired transport prese
 for (const name of ['guest-api', 'security', 'processing']) {
   const manifest = JSON.parse(readFileSync(`${apps.includes(name) ? 'apps' : 'packages'}/${name}/package.json`, 'utf8'));
   assert.ok(!manifest.dependencies?.pg && !manifest.dependencies?.['@hr/data-access'], `${name}: database dependency`);
+  assert.ok(!manifest.dependencies?.['@aws-sdk/client-s3'], `${name}: retired S3 dependency`);
   for (const file of sources(`${apps.includes(name) ? 'apps' : 'packages'}/${name}/src`)) {
     assert.ok(!readFileSync(file, 'utf8').includes('@hr/data-access'), `${file}: business repository import`);
+    assert.ok(!readFileSync(file, 'utf8').includes('node:sqlite'), `${file}: unapproved SQLite storage`);
   }
 }
 for (const name of ['apps/backend', 'apps/auth-check', 'packages/data-access']) assert.ok(!existsSync(`${name}/package.json`), `${name}: retired workspace`);

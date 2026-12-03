@@ -31,7 +31,7 @@ report.completed_count = 2;
 const browser = await chromium.launch({ channel: process.env.TEST_BROWSER_CHANNEL || "chrome", headless: true });
 try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
-  await context.addInitScript(id => localStorage.setItem("hr_guest_task", id), task.id);
+  await context.addInitScript(id => { if (!localStorage.getItem("hr_guest_task")) localStorage.setItem("hr_guest_task", id); }, task.id);
   const page = await context.newPage(), errors: string[] = [], appRequests: string[] = [];
   let allowDownload = true, downloads = 0;
   page.on("download", () => downloads++);
@@ -113,7 +113,9 @@ try {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
   const processingPage = await context.newPage();
   processingPage.on("pageerror", error => errors.push(error.message));
-  let liveReport = { ...report, status: "queued", candidate_count: 0, completed_count: 0, results: [] as typeof report.results };
+  const liveId = randomUUID();
+  await page.evaluate(id => localStorage.setItem("hr_guest_task", id), liveId);
+  let liveReport = { ...report, task_id: liveId, status: "queued", candidate_count: 0, completed_count: 0, results: [] as typeof report.results };
   await processingPage.route("**/api/**", async route => {
     const path = new URL(route.request().url()).pathname;
     if (path.startsWith("/api/app/")) appRequests.push(path);
@@ -123,24 +125,27 @@ try {
   await processingPage.goto(process.env.TEST_BASE_URL || "http://localhost:3000");
   await expect(processingPage.locator(".guest-processing-badge")).toHaveText("В очереди на обработку");
   await expect(processingPage.getByRole("heading", { name: "Ожидаем результаты", exact: true })).toBeVisible();
-  liveReport = { ...report, status: "processing", completed_count: 1, results: [report.results[0]] };
+  liveReport = { ...report, task_id: liveId, status: "processing", completed_count: 1, results: [report.results[0]] };
   await expect(processingPage.locator(".guest-processing-badge")).toHaveText("Обработка", { timeout: 6000 });
   await expect(processingPage.locator(".report-profile h2")).toHaveText("Тестовый Кандидат");
   const retainedSql = processingPage.locator(".report-table tbody tr").filter({ hasText: "SQL" });
   await retainedSql.locator("summary").click();
-  liveReport = { ...report, status: "processing" };
+  liveReport = { ...report, task_id: liveId, status: "processing" };
   await expect(processingPage.locator(".report-candidate-button .report-score-ring-label strong")).toHaveText(["82", "50"], { timeout: 6000 });
   await expect(processingPage.locator(".report-profile h2")).toHaveText("Тестовый Кандидат");
   await expect(retainedSql.locator("blockquote")).toBeVisible();
-  liveReport = { ...report, status: "partially_completed", errors: [{ file_id: randomUUID(), code: "TEXT_EXTRACTION_FAILED", message: "Не удалось обработать один файл." }] };
+  liveReport = { ...report, task_id: liveId, status: "partially_completed", errors: [{ file_id: randomUUID(), code: "TEXT_EXTRACTION_FAILED", message: "Не удалось обработать один файл." }] };
   await expect(processingPage.locator(".guest-processing-badge")).toHaveText("Готова часть отчёта", { timeout: 6000 });
   await expect(processingPage.getByText("Не удалось обработать один файл.", { exact: true })).toBeVisible();
-  liveReport = { ...report, status: "failed", completed_count: 0, results: [] };
+  liveReport = { ...report, task_id: liveId, status: "failed", completed_count: 0, results: [] };
+  liveReport.task_id = randomUUID();
+  await processingPage.evaluate(id => localStorage.setItem("hr_guest_task", id), liveReport.task_id);
   await processingPage.reload();
   await expect(processingPage.locator(".guest-processing-badge")).toHaveText("Обработка завершилась ошибкой");
   await expect(processingPage.getByRole("heading", { name: "Нет готовых оценок", exact: true })).toBeVisible();
   await processingPage.close();
   allowDownload = false;
+  await page.evaluate(at => { Date.now = () => at; }, Date.parse(report.expires_at) + 1);
   for (const extension of ["html", "csv", "json", "txt", "pdf"]) {
     await chooseFormat(extension);
     await page.getByRole("button", { name: "Скачать отчёт", exact: true }).click();

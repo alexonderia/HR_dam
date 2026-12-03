@@ -9,7 +9,7 @@ const resolve = (profiles, files = ["docker-compose.yml"]) => {
   return JSON.parse(result.stdout);
 };
 const base = resolve([]), full = resolve(["*"]);
-assert.deepEqual(Object.keys(base.services).sort(), ["clamav", "frontend", "guest-api", "rabbitmq", "rabbitmq-init", "s3-init", "seaweedfs"].sort());
+assert.deepEqual(Object.keys(base.services).sort(), ["clamav", "frontend", "guest-api", "rabbitmq", "rabbitmq-init"].sort());
 const networks = name => Object.keys(full.services[name].networks || {});
 const shares = (a, b) => networks(a).some(n => networks(b).includes(n));
 for (const name of ["backend", "auth-check", "postgres", "flyway", "pgadmin"]) assert.ok(!full.services[name], `${name}: retired service`);
@@ -21,12 +21,17 @@ for (const [name, service] of Object.entries(full.services)) {
 for (const name of ["resume-parser", "resume-evaluator"]) {
   const processor = full.services[name];
   assert.ok(!Object.keys(processor.environment).some(k => /S3|PRIVATE_KEY/.test(k)));
-  for (const other of ["seaweedfs", "frontend"]) assert.equal(shares(name, other), false);
+  assert.equal(shares(name, "frontend"), false);
+  assert.ok(!(processor.volumes || []).some(v => v.source === "guest_data"));
   assert.deepEqual(processor.secrets.map(s => s.source), ["guest-job-public"]);
 }
 assert.ok(!base.services.frontend.depends_on);
 assert.ok(base.services["guest-api"].environment.PROCESSING_AMQP_URL.endsWith("/hr-guest"));
-assert.equal(base.services["s3-init"].environment.S3_BUCKET, "guest-temporary");
+assert.equal(base.services["guest-api"].environment.GUEST_DATA_DIR, "/var/lib/hr-dam/guest");
+assert.equal(Number(base.services["guest-api"].environment.GUEST_RESULT_TTL_MS), 172800000);
+assert.ok(base.services["guest-api"].container_name, "single writer API must not scale through Compose");
+assert.ok(base.services["guest-api"].volumes.some(v => v.source === "guest_data"));
+assert.ok(!/S3|seaweed/i.test(JSON.stringify(full)), "retired object storage must not be configured");
 assert.equal(shares("resume-parser", "ollama"), false);
 assert.equal(shares("resume-evaluator", "ollama"), true);
 const mac = resolve(["processing"], ["docker-compose.yml", "docker-compose.local-ollama.yml", "docker-compose.mac.yml"]);
